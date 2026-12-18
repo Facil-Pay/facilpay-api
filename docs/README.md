@@ -4,6 +4,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 
 ## Getting Started
 
+- [Architecture](./ARCHITECTURE.md) — Module map and request lifecycle
 - [Environment Configuration](./ENVIRONMENT.md) — Required and optional environment variables
 - [Testing](./TESTING.md) — How to run and write unit and e2e tests
 - [Database Migrations](./DATABASE_MIGRATIONS.md) — Creating and running migrations
