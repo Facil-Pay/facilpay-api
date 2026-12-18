@@ -56,7 +56,6 @@ import {
 
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { UpdatePaymentDto } from './dto/update-payment.dto';
-import { ExtendPaymentDto } from './dto/extend-payment.dto';
 import { BulkCreatePaymentsResponseDto } from './dto/bulk-create-payments-response.dto';
 import { RefundPaymentDto } from './dto/refund-payment.dto';
 import { PaymentWebhookDto } from './dto/payment-webhook.dto';
@@ -854,32 +853,6 @@ export class PaymentsController {
   })
   cancel(@Param('id') id: string) {
     return this.paymentsService.cancel(id);
-  }
-
-  @Post(':id/extend')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Extend a pending payment expiry',
-    description:
-      'Extends the expiry of a PENDING, not-yet-expired payment by the given number of seconds, subject to a configurable maximum total lifetime.',
-  })
-  @ApiParam({ name: 'id', description: 'Payment UUID to extend' })
-  @ApiBody({ type: ExtendPaymentDto })
-  @ApiOkResponse({
-    description: 'Payment expiry extended successfully.',
-    type: Payment,
-  })
-  @ApiResponse({
-    status: 409,
-    description:
-      'Payment cannot be extended (not PENDING, already expired, or max lifetime reached).',
-  })
-  @ApiNotFoundResponse({ description: 'Payment not found.' })
-  extend(
-    @Param('id') id: string,
-    @Body() dto: ExtendPaymentDto,
-  ) {
-    return this.paymentsService.extend(id, dto);
   }
 
   @Get(':id/timeline')

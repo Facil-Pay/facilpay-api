@@ -126,7 +126,6 @@ used for IP allowlist / geo-restriction checks.
 | --- | --- | --- | --- | --- |
 | `PAYMENT_DEFAULT_EXPIRY_SECONDS` | Seconds before a PENDING payment expires | `1800` | No | `1800` |
 | `PAYMENT_MAX_REFUNDS_PER_PAYMENT` | Max refunds per payment | `20` | No | `20` |
-| `PAYMENT_MAX_TOTAL_LIFETIME_SECONDS` | Maximum total lifetime for a pending payment including extensions (seconds) | `7200` | No | `7200` |
 | `RECURRING_PAYMENT_AUTO_PAUSE_FAILURES` | Consecutive failures before a recurring plan auto-pauses | `3` | No | `3` |
 | `IDEMPOTENCY_TTL_HOURS` | Idempotency key time-to-live (hours) | `24` | No | `24` |
 
