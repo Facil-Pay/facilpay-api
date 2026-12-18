@@ -169,3 +169,26 @@ The endpoint uses the `verify` throttle tier: **10 requests per minute** per mer
 ```
 
 Memo matching is case-sensitive and byte-exact.
+
+## Lookup multiple payments
+
+### POST /v1/payments/lookup
+
+Fetch up to 100 payments by ID in a single request. Payments that do not exist or belong to another merchant are reported in the `missing` array and are never leaked.
+
+Request body:
+
+```json
+{ "ids": ["<payment-id-1>", "<payment-id-2>"] }
+```
+
+Response:
+
+```json
+{
+  "payments": [ { "id": "<payment-id-1>", "...": "..." } ],
+  "missing": ["<unknown-or-foreign-id>"]
+}
+```
+
+Requests with more than 100 IDs return `400 Bad Request`.

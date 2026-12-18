@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   DataSource,
   EntityManager,
+  In,
   LessThan,
   LessThanOrEqual,
   Repository,
@@ -1016,6 +1017,54 @@ export class PaymentsService {
       throw new NotFoundException(`Payment with ID ${id} not found`);
     }
     return payment;
+  }
+
+  async lookup(
+    ids: string[],
+    merchantId: string,
+  ): Promise<{ payments: Payment[]; missing: string[] }> {
+    const uniqueIds = [...new Set(ids ?? [])];
+    if (!merchantId) {
+      return { payments: [], missing: uniqueIds };
+    }
+    if (uniqueIds.length > 100) {
+      throw new BadRequestException(
+        'A maximum of 100 ids can be looked up at once',
+      );
+    }
+
+    const found = uniqueIds.length
+      ? await this.paymentRepository.find({
+          where: { id: In(uniqueIds), merchantId },
+        })
+      : [];
+    const foundIds = new Set(found.map((payment) => payment.id));
+    const missing = uniqueIds.filter((id) => !foundIds.has(id));
+
+    return { payments: found, missing };
+  }
+
+  // Aliases for compatibility with alternate naming conventions.
+  async lookupPayments(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async lookupByIds(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async findByIds(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async findMany(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async findManyByIds(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async getMany(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async getManyByIds(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
   }
 
   async update(

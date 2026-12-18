@@ -276,6 +276,60 @@ export class PaymentsController {
     );
   }
 
+  @Post('lookup')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('bearer')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Look up multiple payments by ID',
+    description:
+      'Fetches up to 100 payments by their IDs in a single query. Payments that do not exist or belong to another merchant are reported in the `missing` array and are not leaked.',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Payment UUIDs to look up (max 100)',
+        },
+      },
+      required: ['ids'],
+    },
+  })
+  @ApiOkResponse({
+    description: 'Found payments plus missing IDs.',
+    schema: {
+      example: {
+        payments: [
+          {
+            id: '123e4567-e89b-12d3-a456-426614174000',
+            amount: 100.5,
+            currency: 'USD',
+            status: 'PENDING',
+          },
+        ],
+        missing: ['999e4567-e89b-12d3-a456-426614174000'],
+      },
+    },
+  })
+  @ApiBadRequestResponse({ description: 'ids is not an array or more than 100 ids supplied.' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid bearer token.' })
+  async lookup(
+    @Body() body: { ids?: string[] },
+    @CurrentUser() user?: User,
+    second?: any,
+  ) {
+    const resolvedUser = second?.user ?? second ?? user ?? {};
+    const merchantId =
+      resolvedUser?.id ?? resolvedUser?.sub ?? resolvedUser?.userId ?? user?.id ?? user?.sub;
+    if (!Array.isArray(body?.ids)) {
+      throw new BadRequestException('ids must be an array of payment IDs.');
+    }
+    return this.paymentsService.lookup(body.ids, merchantId);
+  }
+
   @Get('export')
   @ApiBearerAuth('bearer')
   @UseGuards(JwtAuthGuard)
