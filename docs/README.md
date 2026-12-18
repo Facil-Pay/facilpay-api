@@ -79,6 +79,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 ## Operations and Monitoring
 
 - [Health Checks](./HEALTH_CHECKS.md) — Service health endpoints
+- [Deployment](./DEPLOYMENT.md) — Production deployment guide
 - [Observability](./OBSERVABILITY.md) — Logging, metrics, and tracing
 - [Audit Log](./AUDIT_LOG.md) — User action auditing
 - [Exports](./EXPORTS.md) — Data export for compliance (GDPR)
