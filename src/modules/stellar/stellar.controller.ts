@@ -23,11 +23,8 @@ import {
   ApiNoContentResponse,
 } from '@nestjs/swagger';
 import { StellarService } from './stellar.service';
-import {
-  PathQuoteMode,
-  PathQuoteResult,
-  StellarHorizonClientService,
-} from './stellar-horizon-client.service';
+import { StellarHorizonClientService } from './stellar-horizon-client.service';
+import type { PathQuoteMode, PathQuoteResult } from './stellar-horizon-client.service';
 import { SignTransactionDto } from './dto/sign-transaction.dto';
 import { ListTransactionsDto } from './dto/list-transactions.dto';
 import { AddTrustlineDto } from './dto/add-trustline.dto';
@@ -37,6 +34,9 @@ import { StellarAsset } from './entities/stellar-asset.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { User } from '../users/user.entity';
+import { Sep41Token } from './entities/sep41-token.entity';
+import { EnableSep41TokenDto } from './dto/enable-sep41-token.dto';
+import { Sep41TokenService } from './sep41-token.service';
 
 @ApiTags('stellar')
 @ApiBearerAuth('bearer')
@@ -46,7 +46,51 @@ export class StellarController {
   constructor(
     private readonly stellarService: StellarService,
     private readonly horizonClientService: StellarHorizonClientService,
+    private readonly sep41TokenService: Sep41TokenService,
   ) {}
+
+  @Get('tokens')
+  @ApiOperation({
+    summary: 'List configured SEP-41 tokens',
+    description: 'Returns SEP-41 contract IDs enabled for the authenticated merchant.',
+  })
+  @ApiOkResponse({ description: 'Configured SEP-41 tokens.', type: [Sep41Token] })
+  async listSep41Tokens(@CurrentUser() user: User): Promise<Sep41Token[]> {
+    return this.sep41TokenService.listTokens(user.id);
+  }
+
+  @Post('tokens')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Enable a SEP-41 token',
+    description:
+      'Validates the contract by reading its SEP-41 symbol() and decimals() values through Soroban RPC, then enables transfer monitoring.',
+  })
+  @ApiBody({ type: EnableSep41TokenDto })
+  @ApiOkResponse({ description: 'SEP-41 token enabled.', type: Sep41Token })
+  @ApiBadRequestResponse({ description: 'Invalid contract ID or contract is not SEP-41 compatible.' })
+  async enableSep41Token(
+    @Body() dto: EnableSep41TokenDto,
+    @CurrentUser() user: User,
+  ): Promise<Sep41Token> {
+    return this.sep41TokenService.enableToken(user.id, dto.contractId);
+  }
+
+  @Delete('tokens/:contractId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Disable a SEP-41 token',
+    description: 'Stops monitoring transfers for the contract while retaining its configuration.',
+  })
+  @ApiParam({ name: 'contractId', description: 'Soroban token contract ID' })
+  @ApiNoContentResponse({ description: 'SEP-41 token disabled.' })
+  @ApiNotFoundResponse({ description: 'Token is not configured for this merchant.' })
+  async disableSep41Token(
+    @Param('contractId') contractId: string,
+    @CurrentUser() user: User,
+  ): Promise<void> {
+    return this.sep41TokenService.disableToken(user.id, contractId);
+  }
 
   @Get('paths')
   @ApiOperation({

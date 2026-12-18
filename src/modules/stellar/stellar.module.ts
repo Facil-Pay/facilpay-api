@@ -7,15 +7,17 @@ import { StellarHorizonClientService } from './stellar-horizon-client.service';
 import { Payment } from '../payments/payment.entity';
 import { MultiSigTransaction } from './entities/multi-sig-transaction.entity';
 import { StellarAsset } from './entities/stellar-asset.entity';
+import { Sep41Token } from './entities/sep41-token.entity';
 import { StellarController } from './stellar.controller';
 import { WebhooksModule } from '../webhooks/webhooks.module';
 import { AuthModule } from '../auth/auth.module';
 import { UnmatchedTransactionsModule } from '../unmatched-transactions/unmatched-transactions.module';
+import { Sep41TokenService } from './sep41-token.service';
 
 @Module({
-  imports: [ConfigModule, TypeOrmModule.forFeature([Payment, MultiSigTransaction, StellarAsset]), forwardRef(() => WebhooksModule), AuthModule, UnmatchedTransactionsModule],
+  imports: [ConfigModule, TypeOrmModule.forFeature([Payment, MultiSigTransaction, StellarAsset, Sep41Token]), forwardRef(() => WebhooksModule), AuthModule, UnmatchedTransactionsModule],
   controllers: [StellarController],
-  providers: [StellarService, StellarHorizonStreamService, StellarHorizonClientService],
-  exports: [StellarService, StellarHorizonStreamService, StellarHorizonClientService],
+  providers: [StellarService, StellarHorizonStreamService, StellarHorizonClientService, Sep41TokenService],
+  exports: [StellarService, StellarHorizonStreamService, StellarHorizonClientService, Sep41TokenService],
 })
 export class StellarModule {}
