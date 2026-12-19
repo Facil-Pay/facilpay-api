@@ -59,9 +59,10 @@ export class MerchantSecurityService {
       if (dto.apiKeyInactivityDays !== undefined && dto.apiKeyInactivityDays !== settings.apiKeyInactivityDays) {
         await manager.getRepository(ApiKey).update({ userId: merchantId, isActive: true }, { inactivityWarningAt: null, inactivityRevokeAt: null });
       }
-      for (const field of ['remindersEnabled', 'reminderOffsets', 'timezone', 'refundApprovalThresholds', 'apiKeyInactivityDays', 'require2fa', 'idleSessionTimeoutMinutes', 'muxedAccountsEnabled'] as const) {
+      for (const field of ['remindersEnabled', 'reminderOffsets', 'timezone', 'refundApprovalThresholds', 'apiKeyInactivityDays', 'require2fa', 'idleSessionTimeoutMinutes', 'muxedAccountsEnabled', 'lateFee', 'invoiceApprovalRequired'] as const) {
         if (dto[field] !== undefined) Object.assign(settings, { [field]: dto[field] });
       }
+      if (dto.invoiceApprovalThreshold !== undefined) settings.invoiceApprovalThreshold = dto.invoiceApprovalThreshold === null ? null : dto.invoiceApprovalThreshold.toFixed(2);
       if (newlyRequired) {
         const members = await manager.getRepository(MerchantMember).findBy({ merchantId });
         for (const member of members) {

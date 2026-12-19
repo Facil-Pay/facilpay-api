@@ -1,5 +1,6 @@
+import { invoicePrice } from './invoice-terms';
 import { Body, Controller, Get, Param, Post } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiOkResponse } from '@nestjs/swagger';
 import { Public } from '../auth/decorators/public.decorator';
 import { InvoicesService } from './invoices.service';
 import { PayInvoiceDto } from './dto/invoice.dto';
@@ -11,6 +12,13 @@ export class PublicInvoicesController {
   constructor(private readonly invoicesService: InvoicesService) {}
 
   @Get(':token')
+  @ApiOperation({ summary: 'Read a sent invoice and its current amount due' })
+  @ApiOkResponse({ description: 'Invoice total, amountDue, discountAmount and exclusive discountDeadline. Copy recipients are never public.', schema: {
+    type: 'object', properties: {
+      total: { type: 'string', example: '100.00' }, amountDue: { type: 'string', example: '98.00' },
+      discountAmount: { type: 'string', example: '2.00' }, discountDeadline: { type: 'string', format: 'date-time', nullable: true },
+    },
+  } })
   async findPublic(@Param('token') token: string) {
     const invoice = await this.invoicesService.findPublic(token);
     return {
@@ -21,13 +29,17 @@ export class PublicInvoicesController {
       taxRate: invoice.taxRate,
       taxAmount: invoice.taxAmount,
       total: invoice.total,
+      ...invoicePrice(invoice),
+      earlyPaymentDiscount: invoice.earlyPaymentDiscount,
       dueDate: invoice.dueDate,
       status: invoice.status,
-      lineItems: invoice.lineItems,
+      lineItems: invoice.lineItems.map(item => ({ description: item.description, quantity: item.quantity,
+        unitPrice: item.unitPrice, amount: item.amount, type: item.type })),
     };
   }
 
   @Post(':token/pay')
+  @ApiOperation({ summary: 'Create a payment for the current invoice balance; discounts are rechecked on receipt' })
   pay(@Param('token') token: string, @Body() dto: PayInvoiceDto) {
     return this.invoicesService.pay(token, dto.payerEmail);
   }

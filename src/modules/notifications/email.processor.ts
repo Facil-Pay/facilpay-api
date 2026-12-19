@@ -8,6 +8,8 @@ import { EmailEventType } from './email-log.entity';
 
 export interface SendEmailJobData {
   to: string;
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   templateName: string;
   templateData: Record<string, any>;

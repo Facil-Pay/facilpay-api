@@ -50,6 +50,9 @@ export class MerchantsService {
 
   async upsertSettings(merchantId: string, dto: UpdateSettingsDto): Promise<MerchantSettings> {
     const settings = await this.getSettings(merchantId) ?? this.settingsRepo.create({ merchantId });
+    if (dto.lateFee !== undefined) settings.lateFee = dto.lateFee;
+    if (dto.invoiceApprovalRequired !== undefined) settings.invoiceApprovalRequired = dto.invoiceApprovalRequired;
+    if (dto.invoiceApprovalThreshold !== undefined) settings.invoiceApprovalThreshold = dto.invoiceApprovalThreshold === null ? null : dto.invoiceApprovalThreshold.toFixed(2);
     if (dto.idleSessionTimeoutMinutes !== undefined) settings.idleSessionTimeoutMinutes = dto.idleSessionTimeoutMinutes;
     if (dto.remindersEnabled !== undefined) settings.remindersEnabled = dto.remindersEnabled;
     if (dto.muxedAccountsEnabled !== undefined) settings.muxedAccountsEnabled = dto.muxedAccountsEnabled;

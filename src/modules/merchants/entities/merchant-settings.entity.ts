@@ -1,3 +1,4 @@
+import type { LateFee } from '../../invoices/invoice-terms';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   Entity,
@@ -14,6 +15,24 @@ export class MerchantSettings {
   /** Null disables idle expiration, preserving existing token lifetimes. */
   @Column({ type: 'int', nullable: true })
   idleSessionTimeoutMinutes: number | null = null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  lateFee: LateFee | null = null;
+
+  @Column({ default: false })
+  invoiceApprovalRequired: boolean = false;
+
+  @Column({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  invoiceApprovalThreshold: string | null = null;
+
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  invoicePrefix: string | null = null;
+
+  @Column({ type: 'int', default: 6 })
+  invoiceNumberPadding: number = 6;
+
+  @Column({ type: 'varchar', length: 10, default: 'never' })
+  resetSequence: string = 'never';
 
   @PrimaryGeneratedColumn('uuid')
   id: string;

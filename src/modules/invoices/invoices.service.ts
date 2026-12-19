@@ -1,3 +1,8 @@
+import { settleInvoicePayment } from './settle-invoice-payment';
+import { Customer } from '../customers/customer.entity';
+import { AuditLog } from '../audit-logs/audit-log.entity';
+import { Payment } from '../payments/payment.entity';
+import { invoicePrice, normalizeEmails } from './invoice-terms';
 import {
   BadRequestException,
   ConflictException,
@@ -8,7 +13,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, Repository, QueryRunner } from 'typeorm';
 import { randomBytes } from 'crypto';
 import type { Response } from 'express';
 import { Invoice, InvoiceStatus } from './invoice.entity';
@@ -42,7 +47,7 @@ export class InvoicesService {
     private readonly webhooksService: WebhooksService,
   ) {}
 
-  async create(merchantId: string, dto: CreateInvoiceDto): Promise<Invoice> {
+  async create(merchantId: string, dto: CreateInvoiceDto, actorId = merchantId): Promise<Invoice> {
     const runner = this.dataSource.createQueryRunner();
     await runner.connect();
     await runner.startTransaction();
@@ -61,16 +66,24 @@ export class InvoicesService {
         dto.currency,
       );
       const totals = this.calculateTotals(resolvedItems, dto.taxRate ?? 0);
+      const settings = await this.merchantSettingsRepository.findOne({ where: { merchantId } });
+      const customer = await runner.manager.findOne(Customer, { where: { merchantId, email: dto.customerEmail.trim().toLowerCase() } });
       const invoice = runner.manager.create(Invoice, {
         merchantId,
         number,
-        customerEmail: dto.customerEmail,
+        customerEmail: dto.customerEmail.trim().toLowerCase(),
+        ccEmails: normalizeEmails(dto.ccEmails ?? customer?.ccEmails),
+        bccEmails: normalizeEmails(dto.bccEmails ?? customer?.bccEmails),
+        earlyPaymentDiscount: dto.earlyPaymentDiscount ?? null,
+        lateFee: dto.lateFee === undefined ? settings?.lateFee ?? null : dto.lateFee,
+        draftedBy: actorId,
+        lastEditedBy: actorId,
         customerName: dto.customerName ?? null,
         currency: dto.currency,
         ...totals,
         taxRate: (dto.taxRate ?? 0).toFixed(2),
         dueDate: new Date(dto.dueDate),
-        status: InvoiceStatus.DRAFT,
+        status: this.requiresApproval(settings, totals.total) ? InvoiceStatus.PENDING_APPROVAL : InvoiceStatus.DRAFT,
         publicToken: randomBytes(32).toString('hex'),
         lineItems: this.toLineItems(resolvedItems),
       });
@@ -103,10 +116,20 @@ export class InvoicesService {
     return this.updateOverdueStatus(invoice);
   }
 
-  async update(merchantId: string, id: string, dto: UpdateInvoiceDto): Promise<Invoice> {
-    const invoice = await this.findOne(merchantId, id);
+  async update(merchantId: string, id: string, dto: UpdateInvoiceDto, actorId = merchantId): Promise<Invoice> {
+    return this.dataSource.transaction(async manager => {
+    const invoice = await manager.findOne(Invoice, { where: { id, merchantId }, lock: { mode: 'pessimistic_write' } });
+    if (!invoice) throw new NotFoundException('Invoice not found');
+    invoice.lineItems = await manager.find(InvoiceLineItem, { where: { invoiceId: id } });
+    invoice.draftedBy ??= actorId;
+    invoice.lastEditedBy = actorId;
     this.assertDraft(invoice);
-    if (dto.customerEmail !== undefined) invoice.customerEmail = dto.customerEmail;
+    invoice.approvedBy = null;
+    if (dto.earlyPaymentDiscount !== undefined) invoice.earlyPaymentDiscount = dto.earlyPaymentDiscount;
+    if (dto.lateFee !== undefined) invoice.lateFee = dto.lateFee;
+    if (dto.ccEmails !== undefined) invoice.ccEmails = normalizeEmails(dto.ccEmails);
+    if (dto.bccEmails !== undefined) invoice.bccEmails = normalizeEmails(dto.bccEmails);
+    if (dto.customerEmail !== undefined) invoice.customerEmail = dto.customerEmail.trim().toLowerCase();
     if (dto.customerName !== undefined) invoice.customerName = dto.customerName ?? null;
     if (dto.currency !== undefined) invoice.currency = dto.currency;
     if (dto.dueDate !== undefined) invoice.dueDate = new Date(dto.dueDate);
@@ -118,36 +141,59 @@ export class InvoicesService {
         invoice.currency,
       );
       Object.assign(invoice, this.calculateTotals(resolvedItems, Number(invoice.taxRate)));
+      await manager.delete(InvoiceLineItem, { invoiceId: id });
       invoice.lineItems = this.toLineItems(resolvedItems);
     }
-    return this.invoiceRepository.save(invoice);
+    if (dto.taxRate !== undefined && dto.lineItems === undefined) {
+      const taxAmount = money(Number(invoice.subtotal) * Number(invoice.taxRate) / 100);
+      invoice.taxAmount = taxAmount.toFixed(2);
+      invoice.total = money(Number(invoice.subtotal) + taxAmount).toFixed(2);
+    }
+    return manager.save(invoice);
+    });
   }
 
   async remove(merchantId: string, id: string): Promise<Invoice> {
-    const invoice = await this.findOne(merchantId, id);
-    this.assertDraft(invoice);
-    invoice.status = InvoiceStatus.VOID;
-    const saved = await this.invoiceRepository.save(invoice);
-    await this.dispatchInvoiceEvent('invoice.voided', saved);
-    return saved;
+    return this.transitionInvoice(merchantId, id, [InvoiceStatus.DRAFT], InvoiceStatus.VOID, 'invoice.voided');
   }
 
   async send(merchantId: string, id: string): Promise<Invoice> {
-    const invoice = await this.findOne(merchantId, id);
+    const runner = this.dataSource.createQueryRunner();
+    await runner.connect();
+    await runner.startTransaction();
+    let invoice: Invoice;
+    try {
+    const found = await runner.manager.findOne(Invoice, { where: { id, merchantId }, lock: { mode: 'pessimistic_write' } });
+    if (!found) throw new NotFoundException('Invoice not found');
+    invoice = found;
     this.assertDraft(invoice);
+    const settings = await this.merchantSettingsRepository.findOne({ where: { merchantId } });
+    if (this.requiresApproval(settings, invoice.total) && !invoice.approvedBy) {
+      throw new ConflictException('Invoice requires approval before sending');
+    }
     if (!invoice.customerEmail) throw new BadRequestException('Invoice customer email is required');
     
     // Assign final number when invoice is finalized (sent)
-    await this.assignFinalInvoiceNumber(merchantId, invoice);
+    await this.assignFinalInvoiceNumber(merchantId, invoice, runner);
     
     invoice.status = InvoiceStatus.OPEN;
-    await this.invoiceRepository.save(invoice);
+    invoice.sentAt = new Date();
+    await runner.manager.save(invoice);
+    await runner.commitTransaction();
+    } catch (error) {
+      await runner.rollbackTransaction();
+      throw error;
+    } finally {
+      await runner.release();
+    }
     const baseUrl = this.configService.get<string>('APP_URL', 'http://localhost:3000');
     const invoiceNumber = await this.formatInvoiceNumber(merchantId, invoice.number);
     await this.emailNotificationService.sendInvoiceCreated(invoice.customerEmail, {
       invoiceNumber,
       customerName: invoice.customerName,
-      amount: invoice.total,
+      amount: invoicePrice(invoice).amountDue,
+      ccEmails: invoice.ccEmails,
+      bccEmails: invoice.bccEmails,
       currency: invoice.currency,
       dueDate: invoice.dueDate.toISOString(),
       payUrl: `${baseUrl.replace(/\/$/, '')}/v1/public/invoices/${invoice.publicToken}`,
@@ -157,30 +203,28 @@ export class InvoicesService {
   }
 
   async void(merchantId: string, id: string): Promise<Invoice> {
-    const invoice = await this.findOne(merchantId, id);
-    if (![InvoiceStatus.OPEN, InvoiceStatus.OVERDUE].includes(invoice.status)) {
-      throw new ConflictException('Only open or overdue invoices can be voided');
-    }
-    invoice.status = InvoiceStatus.VOID;
-    const saved = await this.invoiceRepository.save(invoice);
-    await this.dispatchInvoiceEvent('invoice.voided', saved);
-    return saved;
+    return this.transitionInvoice(merchantId, id, [InvoiceStatus.OPEN, InvoiceStatus.OVERDUE], InvoiceStatus.VOID, 'invoice.voided');
   }
 
   async markUncollectible(merchantId: string, id: string): Promise<Invoice> {
-    const invoice = await this.findOne(merchantId, id);
-    if (![InvoiceStatus.OPEN, InvoiceStatus.OVERDUE].includes(invoice.status)) {
-      throw new ConflictException(
-        'Only open or overdue invoices can be marked as uncollectible',
-      );
-    }
-    invoice.status = InvoiceStatus.UNCOLLECTIBLE;
-    const saved = await this.invoiceRepository.save(invoice);
-    await this.dispatchInvoiceEvent('invoice.marked_uncollectible', saved);
+    return this.transitionInvoice(merchantId, id, [InvoiceStatus.OPEN, InvoiceStatus.OVERDUE], InvoiceStatus.UNCOLLECTIBLE, 'invoice.marked_uncollectible');
+  }
+
+  private async transitionInvoice(merchantId: string, id: string, allowed: InvoiceStatus[], status: InvoiceStatus, event: string): Promise<Invoice> {
+    const saved = await this.dataSource.transaction(async manager => {
+      const invoice = await manager.findOne(Invoice, { where: { id, merchantId }, lock: { mode: 'pessimistic_write' } });
+      if (!invoice) throw new NotFoundException('Invoice not found');
+      if (!allowed.includes(invoice.status)) throw new ConflictException('Invoice cannot change status from ' + invoice.status);
+      invoice.status = status;
+      await manager.save(invoice);
+      invoice.lineItems = await manager.find(InvoiceLineItem, { where: { invoiceId: id } });
+      return invoice;
+    });
+    await this.dispatchInvoiceEvent(event, saved);
     return saved;
   }
 
-  async duplicate(merchantId: string, id: string): Promise<Invoice> {
+  async duplicate(merchantId: string, id: string, actorId = merchantId): Promise<Invoice> {
     const source = await this.findOne(merchantId, id);
     const runner = this.dataSource.createQueryRunner();
     await runner.connect();
@@ -192,20 +236,27 @@ export class InvoicesService {
         [merchantId],
       );
       const number = Number(result[0].nextNumber);
+      const settings = await this.merchantSettingsRepository.findOne({ where: { merchantId } });
+      const totals = this.calculateTotals(source.lineItems.filter(item => item.type !== 'late_fee').map(item => ({ quantity: Number(item.quantity), unitPrice: Number(item.unitPrice) })), Number(source.taxRate));
       const invoice = runner.manager.create(Invoice, {
         merchantId,
         number,
+        ccEmails: source.ccEmails,
+        bccEmails: source.bccEmails,
+        earlyPaymentDiscount: source.earlyPaymentDiscount,
+        lateFee: source.lateFee,
+        draftedBy: actorId,
         customerEmail: source.customerEmail,
         customerName: source.customerName,
         currency: source.currency,
-        subtotal: source.subtotal,
+        subtotal: totals.subtotal,
         taxRate: source.taxRate,
-        taxAmount: source.taxAmount,
-        total: source.total,
+        taxAmount: totals.taxAmount,
+        total: totals.total,
         dueDate: source.dueDate,
-        status: InvoiceStatus.DRAFT,
+        status: this.requiresApproval(settings, totals.total) ? InvoiceStatus.PENDING_APPROVAL : InvoiceStatus.DRAFT,
         publicToken: randomBytes(32).toString('hex'),
-        lineItems: source.lineItems.map((item) => ({
+        lineItems: source.lineItems.filter(item => item.type !== 'late_fee').map((item) => ({
           description: item.description,
           quantity: item.quantity,
           unitPrice: item.unitPrice,
@@ -229,14 +280,14 @@ export class InvoicesService {
       where: { publicToken: token },
       relations: { lineItems: true },
     });
-    if (!invoice) throw new NotFoundException('Invoice not found');
+    if (!invoice || [InvoiceStatus.DRAFT, InvoiceStatus.PENDING_APPROVAL].includes(invoice.status)) throw new NotFoundException('Invoice not found');
     return this.updateOverdueStatus(invoice);
   }
 
   async streamPdf(merchantId: string, id: string, response: Response): Promise<void> {
     const invoice = await this.findOne(merchantId, id);
     const invoiceNumber = await this.formatInvoiceNumber(merchantId, invoice.number);
-    const document = generateStandaloneInvoicePdf({ invoice });
+    const document = generateStandaloneInvoicePdf({ invoice: { ...invoice, ...invoicePrice(invoice) } });
     response.setHeader('Content-Type', 'application/pdf');
     response.setHeader(
       'Content-Disposition',
@@ -254,28 +305,11 @@ export class InvoicesService {
   }
 
   async markPaid(invoiceId: string, paymentId: string): Promise<void> {
-    const invoice = await this.invoiceRepository.findOne({
-      where: { id: invoiceId },
-      relations: { lineItems: true },
+    const settled = await this.dataSource.transaction(async manager => {
+      const payment = await manager.findOne(Payment, { where: { id: paymentId, invoiceId } });
+      return payment ? settleInvoicePayment(manager, payment) : null;
     });
-    if (!invoice) return;
-    if (![InvoiceStatus.OPEN, InvoiceStatus.OVERDUE, InvoiceStatus.UNCOLLECTIBLE].includes(invoice.status)) return;
-
-    const result = await this.invoiceRepository
-      .createQueryBuilder()
-      .update(Invoice)
-      .set({ status: InvoiceStatus.PAID, paymentId })
-      .where('id = :invoiceId', { invoiceId })
-      .andWhere('status IN (:...statuses)', {
-        statuses: [InvoiceStatus.OPEN, InvoiceStatus.OVERDUE],
-      })
-      .execute();
-
-    if (result.affected && result.affected > 0) {
-      invoice.status = InvoiceStatus.PAID;
-      invoice.paymentId = paymentId;
-      await this.dispatchInvoiceEvent('invoice.paid', invoice);
-    }
+    if (settled?.status === InvoiceStatus.PAID) await this.dispatchInvoiceEvent('invoice.paid', settled);
   }
 
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
@@ -301,6 +335,98 @@ export class InvoicesService {
       invoice.status = InvoiceStatus.OVERDUE;
       await this.dispatchInvoiceEvent('invoice.overdue', invoice);
     }
+  }
+
+  private requiresApproval(settings: MerchantSettings | null, total: string): boolean {
+    return !!settings?.invoiceApprovalRequired &&
+      (settings.invoiceApprovalThreshold == null || Number(total) > Number(settings.invoiceApprovalThreshold));
+  }
+
+  async submitApproval(merchantId: string, id: string): Promise<Invoice> {
+    return this.dataSource.transaction(async manager => {
+      const invoice = await manager.findOne(Invoice, { where: { id, merchantId }, lock: { mode: 'pessimistic_write' } });
+      if (!invoice) throw new NotFoundException('Invoice not found');
+      this.assertDraft(invoice);
+      invoice.status = InvoiceStatus.PENDING_APPROVAL;
+      invoice.approvedBy = null;
+      return manager.save(invoice);
+    });
+  }
+
+  async review(merchantId: string, id: string, actorId: string, approved: boolean): Promise<Invoice> {
+    return this.dataSource.transaction(async manager => {
+      const invoice = await manager.findOne(Invoice, { where: { id, merchantId }, lock: { mode: 'pessimistic_write' } });
+      if (!invoice) throw new NotFoundException('Invoice not found');
+      if (invoice.status !== InvoiceStatus.PENDING_APPROVAL) throw new ConflictException('Invoice is not pending approval');
+      // Legacy drafts with no author cannot be approved without being edited first.
+      if (approved && (!invoice.draftedBy || invoice.draftedBy === actorId || invoice.lastEditedBy === actorId)) {
+        throw new ForbiddenException('The drafter cannot approve their own invoice');
+      }
+      invoice.approvedBy = approved ? actorId : null;
+      invoice.status = InvoiceStatus.DRAFT;
+      await manager.save(manager.create(AuditLog, {
+        actorId, actorType: 'user', action: approved ? 'invoice.approved' : 'invoice.rejected',
+        resourceType: 'invoice', resourceId: id, metadata: { merchantId, draftedBy: invoice.draftedBy },
+      }));
+      return manager.save(invoice);
+    });
+  }
+
+  @Cron(CronExpression.EVERY_DAY_AT_1AM, { timeZone: 'UTC' })
+  async processInvoiceTerms(now = new Date()): Promise<void> {
+    const invoices = await this.invoiceRepository.find({ where: [
+      { status: InvoiceStatus.OPEN }, { status: InvoiceStatus.OVERDUE },
+    ] });
+    for (const candidate of invoices) {
+      const updated = await this.applyLateFee(candidate.id, now);
+      const invoice = updated ?? await this.invoiceRepository.findOne({ where: { id: candidate.id }, relations: { lineItems: true } });
+      if (!invoice || ![InvoiceStatus.OPEN, InvoiceStatus.OVERDUE].includes(invoice.status)) continue;
+      const settings = await this.merchantSettingsRepository.findOne({ where: { merchantId: invoice.merchantId } });
+      if (settings?.remindersEnabled === false) continue;
+      for (const offset of settings?.reminderOffsets ?? [-3, 0, 7]) {
+        const reminderDay = new Date(invoice.dueDate.getTime() + offset * 86400000).toISOString().slice(0, 10);
+        if (reminderDay !== now.toISOString().slice(0, 10)) continue;
+        const key = reminderDay + ':' + offset;
+        if (invoice.reminderKeys?.includes(key)) continue;
+        const baseUrl = this.configService.get<string>('APP_URL', 'http://localhost:3000');
+        await this.emailNotificationService.sendInvoiceCreated(invoice.customerEmail, {
+          invoiceNumber: await this.formatInvoiceNumber(invoice.merchantId, invoice.number),
+          customerName: invoice.customerName, currency: invoice.currency, amount: invoicePrice(invoice, now).amountDue,
+          dueDate: invoice.dueDate.toISOString(),
+          payUrl: baseUrl.replace(/\/$/, '') + '/v1/public/invoices/' + invoice.publicToken,
+          ccEmails: invoice.ccEmails, bccEmails: invoice.bccEmails,
+          lateFeeAmount: invoice.lineItems?.find(item => item.type === 'late_fee')?.amount,
+        }, 'invoice-reminder-' + invoice.id + '-' + key.replace(/:/g, '-'));
+        // Update just the reminder marker, never overwrite a concurrent payment or fee.
+        await this.invoiceRepository.createQueryBuilder().update(Invoice)
+          .set({ reminderKeys: () => 'array_append("reminderKeys", :key)' })
+          .where('id = :id', { id: invoice.id }).andWhere('NOT (:key = ANY("reminderKeys"))', { key }).execute();
+      }
+    }
+  }
+
+  async applyLateFee(id: string, now = new Date()): Promise<Invoice | null> {
+    const updated = await this.dataSource.transaction(async manager => {
+      const invoice = await manager.findOne(Invoice, { where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!invoice || ![InvoiceStatus.OPEN, InvoiceStatus.OVERDUE].includes(invoice.status) || invoice.lateFeeAppliedAt || !invoice.lateFee) return null;
+      const terms = invoice.lateFee;
+      if (now.getTime() <= invoice.dueDate.getTime() + terms.graceDays * 86400000) return null;
+      const amount = money(terms.type === 'fixed' ? terms.amount : Number(invoice.total) * terms.amount / 100);
+      if (amount <= 0) return null;
+      const item = manager.create(InvoiceLineItem, {
+        invoiceId: id, type: 'late_fee', description: 'Late payment fee', quantity: '1.000',
+        unitPrice: amount.toFixed(2), amount: amount.toFixed(2), productId: null,
+      });
+      await manager.save(item);
+      invoice.total = money(Number(invoice.total) + amount).toFixed(2);
+      invoice.lateFeeAppliedAt = now;
+      invoice.status = InvoiceStatus.OVERDUE;
+      await manager.save(invoice);
+      invoice.lineItems = await manager.find(InvoiceLineItem, { where: { invoiceId: id } });
+      return invoice;
+    });
+    if (updated) await this.dispatchInvoiceEvent('invoice.updated', updated);
+    return updated;
   }
 
   private async resolveLineItems(
@@ -343,10 +469,16 @@ export class InvoicesService {
 
   private async updateOverdueStatus(invoice: Invoice): Promise<Invoice> {
     if (invoice.status === InvoiceStatus.OPEN && invoice.dueDate < new Date()) {
-      invoice.status = InvoiceStatus.OVERDUE;
-      const saved = await this.invoiceRepository.save(invoice);
-      await this.dispatchInvoiceEvent('invoice.overdue', saved);
-      return saved;
+      const result = await this.invoiceRepository.createQueryBuilder().update(Invoice)
+        .set({ status: InvoiceStatus.OVERDUE }).where('id = :id', { id: invoice.id })
+        .andWhere('status = :status', { status: InvoiceStatus.OPEN }).execute();
+      if (result.affected) {
+        invoice.status = InvoiceStatus.OVERDUE;
+        await this.dispatchInvoiceEvent('invoice.overdue', invoice);
+      } else {
+        return (await this.invoiceRepository.findOne({ where: { id: invoice.id }, relations: { lineItems: true } }))!;
+      }
+      return invoice;
     }
     return invoice;
   }
@@ -401,7 +533,7 @@ export class InvoicesService {
    * Assign the final invoice number based on merchant's sequencing settings.
    * This should be called when the invoice is finalized (sent).
    */
-  private async assignFinalInvoiceNumber(merchantId: string, invoice: Invoice): Promise<void> {
+  private async assignFinalInvoiceNumber(merchantId: string, invoice: Invoice, sharedRunner?: QueryRunner): Promise<void> {
     const settings = await this.merchantSettingsRepository.findOne({
       where: { merchantId },
     });
@@ -409,9 +541,8 @@ export class InvoicesService {
     const resetSequence = settings?.resetSequence ?? 'never';
     const year = resetSequence === 'yearly' ? new Date().getFullYear() : null;
 
-    const runner = this.dataSource.createQueryRunner();
-    await runner.connect();
-    await runner.startTransaction();
+    const runner = sharedRunner ?? this.dataSource.createQueryRunner();
+    if (!sharedRunner) { await runner.connect(); await runner.startTransaction(); }
     
     try {
       // Lock sequence row for this merchant and year combination
@@ -430,18 +561,20 @@ export class InvoicesService {
         });
       }
 
-      sequence.lastNumber += 1;
+      // Draft numbers are already reserved under UQ_invoices_merchant_number.
+      // Keep that reservation when sending; renumbering could collide with another draft.
+      sequence.lastNumber = sharedRunner ? Math.max(sequence.lastNumber, invoice.number) : sequence.lastNumber + 1;
       await runner.manager.save(sequence);
 
-      invoice.number = sequence.lastNumber;
+      if (!sharedRunner) invoice.number = sequence.lastNumber;
       await runner.manager.save(invoice);
 
-      await runner.commitTransaction();
+      if (!sharedRunner) await runner.commitTransaction();
     } catch (error) {
-      await runner.rollbackTransaction();
+      if (!sharedRunner) await runner.rollbackTransaction();
       throw error;
     } finally {
-      await runner.release();
+      if (!sharedRunner) await runner.release();
     }
   }
 

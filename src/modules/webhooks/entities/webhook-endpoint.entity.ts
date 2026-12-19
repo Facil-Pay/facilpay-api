@@ -42,6 +42,7 @@ export const WEBHOOK_EVENT_TYPES = [
   'payout.completed',
   'payout.failed',
   'invoice.sent',
+  'invoice.updated',
   'invoice.paid',
   'invoice.overdue',
   'invoice.voided',
