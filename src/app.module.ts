@@ -47,9 +47,6 @@ import { AnchorsModule } from './modules/anchors/anchors.module';
 import { ExportsModule } from './modules/exports/exports.module';
 
 import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
-import { MetricsModule } from './modules/metrics/metrics.module';
-import { HttpMetricsMiddleware } from './modules/metrics/http-metrics.middleware';
-import { MaintenanceModule } from './modules/maintenance/maintenance.module';
 
 @Module({
   imports: [
