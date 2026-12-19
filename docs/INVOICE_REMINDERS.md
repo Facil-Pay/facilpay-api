@@ -1,5 +1,12 @@
 # Invoice Reminders
 
+## Standalone invoice terms and recipients
+
+The standalone /v1/invoices flow uses InvoicesService.processInvoiceTerms at 01:00 UTC. It applies eligible late fees before queueing reminders, follows merchant remindersEnabled and reminderOffsets, compares calendar dates in UTC, and skips invoices outside OPEN/OVERDUE. Stable queue IDs and invoice reminder markers prevent repeated enqueueing for the same date/offset.
+
+Emails include the current balance, payment link, saved CC/BCC recipients and an explicit notice of any applied fee. Every recipient passes suppression checks and receives a delivery log. This flow is independent of the legacy payment-based reminders described below. See [invoice terms and approvals](INVOICES.md).
+
+
 ## Overview
 
 Invoice reminders automatically email customers when an invoice is approaching, on, or past its due date. This reduces manual follow-up work and improves payment collection rates. Merchants can configure reminder timing at both the global and per-invoice level.

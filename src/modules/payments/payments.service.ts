@@ -1,3 +1,5 @@
+import { invoicePrice } from '../invoices/invoice-terms';
+import { settleInvoicePayment } from '../invoices/settle-invoice-payment';
 import {
   Injectable,
   NotFoundException,
@@ -299,7 +301,7 @@ export class PaymentsService {
           where: { id: invoiceId },
           lock: { mode: 'pessimistic_write' },
         });
-        if (!invoice || ![InvoiceStatus.OPEN, InvoiceStatus.OVERDUE].includes(invoice.status)) {
+        if (!invoice || ![InvoiceStatus.OPEN, InvoiceStatus.OVERDUE, InvoiceStatus.UNCOLLECTIBLE].includes(invoice.status)) {
           throw new ConflictException('Invoice is not payable');
         }
         if (invoice.paymentId) {
@@ -308,7 +310,7 @@ export class PaymentsService {
           });
           if (
             previousPayment &&
-            ![PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.EXPIRED].includes(previousPayment.status)
+            ![PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.EXPIRED, PaymentStatus.COMPLETED].includes(previousPayment.status)
           ) {
             throw new ConflictException('An invoice payment is already active or completed');
           }
@@ -316,6 +318,9 @@ export class PaymentsService {
         }
       }
 
+      if (invoice) {
+        createPaymentDto = { ...createPaymentDto, amount: Number(invoicePrice(invoice).amountDue), currency: invoice.currency, merchantId: invoice.merchantId };
+      }
       let merchantId = createPaymentDto.merchantId;
       let coupon: Coupon | null = null;
       let discountAmount = 0;
@@ -475,10 +480,10 @@ export class PaymentsService {
     const invoiceNumber = `INV-${String(invoice.number).padStart(6, '0')}`;
     return this.create(
       {
-        amount: Number(invoice.total),
+        amount: Number(invoicePrice(invoice).amountDue),
         currency: invoice.currency,
         merchantId: invoice.merchantId,
-        payerEmail,
+        payerEmail: payerEmail ?? invoice.customerEmail,
         description: `Payment for invoice ${invoiceNumber}`,
         dueDate: invoice.dueDate.toISOString(),
       } as CreatePaymentDto,
@@ -1707,15 +1712,7 @@ export class PaymentsService {
             updatedPayment,
           );
           if (updatedPayment.invoiceId) {
-            await queryRunner.manager
-              .createQueryBuilder()
-              .update(Invoice)
-              .set({ status: InvoiceStatus.PAID, paymentId: updatedPayment.id })
-              .where('id = :invoiceId', { invoiceId: updatedPayment.invoiceId })
-              .andWhere('status IN (:...statuses)', {
-                statuses: [InvoiceStatus.OPEN, InvoiceStatus.OVERDUE],
-              })
-              .execute();
+            await settleInvoicePayment(queryRunner.manager, updatedPayment);
           }
         }
       }
@@ -2310,17 +2307,7 @@ export class PaymentsService {
     }
 
     if (updated.status === PaymentStatus.COMPLETED && updated.invoiceId) {
-      await this.dataSource.transaction((manager) =>
-        manager
-          .createQueryBuilder()
-          .update(Invoice)
-          .set({ status: InvoiceStatus.PAID, paymentId: updated.id })
-          .where('id = :invoiceId', { invoiceId: updated.invoiceId })
-          .andWhere('status IN (:...statuses)', {
-            statuses: [InvoiceStatus.OPEN, InvoiceStatus.OVERDUE],
-          })
-          .execute(),
-      );
+      await this.dataSource.transaction(manager => settleInvoicePayment(manager, updated));
     }
 
     const webhookEvent =
