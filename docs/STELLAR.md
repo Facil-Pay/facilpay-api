@@ -147,6 +147,44 @@ Returns the updated multi-sig transaction. If the threshold was reached, `status
 
 ## Assets & Trustlines
 
+### SEP-41 Soroban Tokens
+
+Merchants can enable Soroban tokens by contract ID. Enabling a token verifies
+that the contract exposes SEP-41 `symbol()` and `decimals()` methods. Transfers
+to `STELLAR_MERCHANT_ACCOUNT_ID` are polled from Soroban RPC every 10 seconds;
+only enabled contract IDs are queried. Payment matching uses the Stellar
+transaction memo as the payment external reference, checks the merchant, and
+compares the transferred amount after converting its integer units using the
+token's `decimals()`, matching the existing Horizon payment flow.
+
+All endpoints require a JWT and are scoped to the authenticated merchant.
+
+```
+GET /v1/stellar/tokens
+POST /v1/stellar/tokens
+DELETE /v1/stellar/tokens/:contractId
+```
+
+Enable a token:
+
+```json
+{
+  "contractId": "CCJZ5DGASBWQXR5MPFCJXMBI333XE5U3FSJTNQU7RIKE3P5GN2K2WYD5"
+}
+```
+
+`GET` returns configured tokens, including disabled ones, with their contract
+ID, symbol, decimals, and enabled state. `POST` returns the enabled token.
+`DELETE` disables monitoring without deleting the token configuration.
+
+Soroban RPC can be configured explicitly with `STELLAR_SOROBAN_RPC_URL`. When
+unset, the service uses the public Soroban RPC endpoint for the configured
+`STELLAR_NETWORK`. Apply migration
+`1795500000000-CreateSep41Tokens` to create the token configuration table. The
+migration is reversible with `npm run migrate:revert`.
+
+---
+
 ### List Configured Assets
 
 ```

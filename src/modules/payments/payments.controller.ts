@@ -56,6 +56,7 @@ import {
 
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { UpdatePaymentDto } from './dto/update-payment.dto';
+import { ExtendPaymentDto } from './dto/extend-payment.dto';
 import { BulkCreatePaymentsResponseDto } from './dto/bulk-create-payments-response.dto';
 import { RefundPaymentDto } from './dto/refund-payment.dto';
 import { PaymentWebhookDto } from './dto/payment-webhook.dto';
@@ -274,6 +275,60 @@ export class PaymentsController {
       paymentInstances,
       user?.id,
     );
+  }
+
+  @Post('lookup')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('bearer')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Look up multiple payments by ID',
+    description:
+      'Fetches up to 100 payments by their IDs in a single query. Payments that do not exist or belong to another merchant are reported in the `missing` array and are not leaked.',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Payment UUIDs to look up (max 100)',
+        },
+      },
+      required: ['ids'],
+    },
+  })
+  @ApiOkResponse({
+    description: 'Found payments plus missing IDs.',
+    schema: {
+      example: {
+        payments: [
+          {
+            id: '123e4567-e89b-12d3-a456-426614174000',
+            amount: 100.5,
+            currency: 'USD',
+            status: 'PENDING',
+          },
+        ],
+        missing: ['999e4567-e89b-12d3-a456-426614174000'],
+      },
+    },
+  })
+  @ApiBadRequestResponse({ description: 'ids is not an array or more than 100 ids supplied.' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid bearer token.' })
+  async lookup(
+    @Body() body: { ids?: string[] },
+    @CurrentUser() user?: User,
+    second?: any,
+  ) {
+    const resolvedUser = second?.user ?? second ?? user ?? {};
+    const merchantId =
+      resolvedUser?.id ?? resolvedUser?.sub ?? resolvedUser?.userId ?? user?.id ?? user?.sub;
+    if (!Array.isArray(body?.ids)) {
+      throw new BadRequestException('ids must be an array of payment IDs.');
+    }
+    return this.paymentsService.lookup(body.ids, merchantId);
   }
 
   @Get('export')
@@ -900,6 +955,32 @@ export class PaymentsController {
   @ApiUnauthorizedResponse({ description: 'Missing or invalid bearer token.' })
   async getAttempts(@Param('id') id: string) {
     return this.paymentVerificationService.getAttempts(id);
+  }
+
+  @Post(':id/extend')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Extend a pending payment expiry',
+    description:
+      'Extends the expiry of a PENDING, not-yet-expired payment by the given number of seconds, subject to a configurable maximum total lifetime.',
+  })
+  @ApiParam({ name: 'id', description: 'Payment UUID to extend' })
+  @ApiBody({ type: ExtendPaymentDto })
+  @ApiOkResponse({
+    description: 'Payment expiry extended successfully.',
+    type: Payment,
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Payment cannot be extended (not PENDING, already expired, or max lifetime reached).',
+  })
+  @ApiNotFoundResponse({ description: 'Payment not found.' })
+  extend(
+    @Param('id') id: string,
+    @Body() dto: ExtendPaymentDto,
+  ) {
+    return this.paymentsService.extend(id, dto);
   }
 
   @Get(':id/timeline')
