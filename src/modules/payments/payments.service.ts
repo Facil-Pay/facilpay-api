@@ -18,6 +18,7 @@ import {
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { Payment, PaymentStatus } from './payment.entity';
+import { PaymentAttempt } from './payment-attempt.entity';
 import { PaymentNote } from './payment-note.entity';
 import { Invoice, InvoiceStatus } from '../invoices/invoice.entity';
 import { Coupon } from '../coupons/coupon.entity';
@@ -1157,6 +1158,26 @@ export class PaymentsService {
     });
   }
 
+  /**
+   * Returns every on-chain transaction attempt (matched or rejected) recorded
+   * for a payment, ordered chronologically.
+   */
+  async getPaymentAttempts(
+    paymentId: string,
+    merchantId?: string,
+  ): Promise<PaymentAttempt[]> {
+    if (merchantId) {
+      await this.findPaymentForMerchant(paymentId, merchantId);
+    } else {
+      await this.findOne(paymentId);
+    }
+
+    return this.dataSource.getRepository(PaymentAttempt).find({
+      where: { paymentId },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
   async addPaymentNote(
     paymentId: string,
     merchantId: string,
@@ -1371,6 +1392,25 @@ export class PaymentsService {
           status: refund.status,
           stellarTransactionHash: refund.stellarTransactionHash,
           claimableBalanceId: refund.claimableBalanceId,
+        },
+      });
+    }
+
+    const attempts = await this.dataSource.getRepository(PaymentAttempt).find({
+      where: { paymentId },
+      order: { createdAt: 'ASC' },
+    });
+    for (const attempt of attempts) {
+      events.push({
+        type: 'payment.attempt_recorded',
+        timestamp: attempt.createdAt,
+        data: {
+          attemptId: attempt.id,
+          txHash: attempt.txHash,
+          asset: attempt.asset,
+          amount: attempt.amount,
+          outcome: attempt.outcome,
+          reason: attempt.reason,
         },
       });
     }
