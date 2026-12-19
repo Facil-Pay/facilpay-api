@@ -89,6 +89,20 @@ export interface RefundsDisputesAnalyticsResult {
   buckets: RefundsDisputesBucket[];
 }
 
+export interface SourceBreakdownRow {
+  source: string;
+  views: number;
+  completions: number;
+  revenue: string;
+}
+
+export interface SourceBreakdownResult {
+  from: string;
+  to: string;
+  currency: string | null;
+  sources: SourceBreakdownRow[];
+}
+
 interface Aggregate {
   gross: number;
   fees: number;
@@ -271,6 +285,90 @@ export class AnalyticsService {
           disputeRate: agg.paymentCount > 0 ? Number((agg.disputeCount / agg.paymentCount).toFixed(4)) : null,
         };
       }),
+    };
+  }
+
+  async getSourceBreakdown(
+    merchantId: string,
+    dto: GetPaymentAnalyticsDto,
+  ): Promise<SourceBreakdownResult> {
+    const to = dto.to ? new Date(dto.to) : new Date();
+    const from = dto.from ? new Date(dto.from) : new Date(to.getTime() - DEFAULT_RANGE_MS);
+    if (from >= to) {
+      throw new BadRequestException('`from` must be before `to`');
+    }
+    const currency = dto.currency ?? null;
+
+    const eventParams: unknown[] = [merchantId, from, to];
+    if (currency) eventParams.push(currency);
+    const eventCurrencyFilter = currency ? 'AND p."currency" = $4' : '';
+
+    const [eventRows, revenueRows]: Array<Array<Record<string, string>>> = await Promise.all([
+      this.dataSource.query(
+        `SELECT COALESCE(NULLIF(BTRIM(e."utmSource"), ''), 'direct') AS source,
+                COUNT(*) FILTER (WHERE e."eventType" = 'view')::int AS views,
+                COUNT(*) FILTER (WHERE e."eventType" = 'completion')::int AS completions
+           FROM "payment_link_events" e
+           JOIN "payment_links" pl ON pl."id" = e."paymentLinkId"
+           JOIN "payments" p ON p."id" = e."paymentId"
+          WHERE pl."merchantId" = $1
+            AND e."createdAt" >= ($2::timestamptz AT TIME ZONE 'UTC')
+            AND e."createdAt" < ($3::timestamptz AT TIME ZONE 'UTC')
+            ${eventCurrencyFilter}
+          GROUP BY 1`,
+        eventParams,
+      ),
+      this.dataSource.query(
+        `SELECT COALESCE(NULLIF(BTRIM(e."utmSource"), ''), 'direct') AS source,
+                COALESCE(SUM(p."amount"), 0)::text AS revenue
+           FROM "payment_link_events" e
+           JOIN "payment_links" pl ON pl."id" = e."paymentLinkId"
+           JOIN "payments" p ON p."id" = e."paymentId"
+          WHERE pl."merchantId" = $1
+            AND e."eventType" = 'completion'
+            AND p."status" = ANY($${currency ? 5 : 4})
+            AND e."createdAt" >= ($2::timestamptz AT TIME ZONE 'UTC')
+            AND e."createdAt" < ($3::timestamptz AT TIME ZONE 'UTC')
+            ${eventCurrencyFilter}
+          GROUP BY 1`,
+        currency
+          ? [...eventParams, SUCCESS_STATUSES]
+          : [...eventParams, SUCCESS_STATUSES],
+      ),
+    ]);
+
+    const bySource = new Map<string, { views: number; completions: number; revenue: number }>();
+    const entry = (source: string) => {
+      let agg = bySource.get(source);
+      if (!agg) {
+        agg = { views: 0, completions: 0, revenue: 0 };
+        bySource.set(source, agg);
+      }
+      return agg;
+    };
+    for (const row of eventRows) {
+      const agg = entry(row.source || 'direct');
+      agg.views += Number(row.views);
+      agg.completions += Number(row.completions);
+    }
+    for (const row of revenueRows) {
+      entry(row.source || 'direct').revenue += Number(row.revenue);
+    }
+
+    const sources: SourceBreakdownRow[] = [...bySource.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([source, agg]) => ({
+        source,
+        views: agg.views,
+        completions: agg.completions,
+        revenue: money(agg.revenue),
+      }));
+
+    return {
+      from: from.toISOString(),
+      to: to.toISOString(),
+      currency,
+      sources,
     };
   }
 

@@ -1,7 +1,8 @@
 import {
   ArrayMinSize,
   ArrayMaxSize,
-  IsNotEmpty,
+  IsInt,
+  IsIn,
   IsArray,
   IsEmail,
   IsISO8601,
@@ -55,47 +56,52 @@ export class InvoiceLineItemDto {
   unitPrice?: number;
 }
 
-export class InvoiceCustomFieldDto {
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(100)
-  @ApiProperty({ maxLength: 100 })
-  label: string;
+export class EarlyPaymentDiscountDto {
+  @ApiProperty({ minimum: 0.01, maximum: 99.99, example: 2 })
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(99.99)
+  percent: number;
 
-  @IsString()
-  @MaxLength(500)
-  @ApiProperty({ maxLength: 500 })
-  value: string;
+  @ApiProperty({ minimum: 1, maximum: 3650, example: 10 })
+  @IsInt() @Min(1) @Max(3650)
+  days: number;
 }
 
-export class InvoiceListDto {
-  @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  @ApiPropertyOptional({ maxLength: 100, description: 'Exact purchase order number' })
-  poNumber?: string;
+export class LateFeeDto {
+  @ApiProperty({ enum: ['fixed', 'percentage'] })
+  @IsIn(['fixed', 'percentage'])
+  type: 'fixed' | 'percentage';
 
-  @IsOptional()
-  @IsString()
-  @MaxLength(500)
-  @ApiPropertyOptional({ description: 'Search PO number and custom field labels/values' })
-  search?: string;
+  @ApiProperty({ minimum: 0.01, description: 'Currency units for fixed fees, percent of invoice total otherwise.' })
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(999999)
+  amount: number;
+
+  @ApiProperty({ minimum: 0, maximum: 3650 })
+  @IsInt() @Min(0) @Max(3650)
+  graceDays: number;
 }
 
 export class CreateInvoiceDto {
   @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  @ApiPropertyOptional({ maxLength: 100 })
-  poNumber?: string;
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsEmail({}, { each: true })
+  @ApiPropertyOptional({ type: [String], maxItems: 5, description: 'Additional invoice recipients; duplicates removed case-insensitively.' })
+  ccEmails?: string[];
 
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(10)
-  @ValidateNested({ each: true })
-  @Type(() => InvoiceCustomFieldDto)
-  @ApiPropertyOptional({ type: [InvoiceCustomFieldDto], maxItems: 10 })
-  customFields?: InvoiceCustomFieldDto[];
+  @ArrayMaxSize(5)
+  @IsEmail({}, { each: true })
+  @ApiPropertyOptional({ type: [String], maxItems: 5, description: 'Hidden invoice recipients; duplicates removed case-insensitively.' })
+  bccEmails?: string[];
+
+  @IsOptional() @ValidateNested() @Type(() => EarlyPaymentDiscountDto)
+  @ApiPropertyOptional({ type: EarlyPaymentDiscountDto, nullable: true })
+  earlyPaymentDiscount?: EarlyPaymentDiscountDto | null;
+
+  @IsOptional() @ValidateNested() @Type(() => LateFeeDto)
+  @ApiPropertyOptional({ type: LateFeeDto, nullable: true, description: 'Overrides merchant default. Null disables late fees.' })
+  lateFee?: LateFeeDto | null;
 
   @IsEmail()
   @ApiProperty({ example: 'billing@example.com' })

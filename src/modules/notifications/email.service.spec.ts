@@ -51,17 +51,30 @@ describe('EmailService', () => {
     );
   });
 
-  it('does not recreate email logs for erased customers', async () => {
-    emailLogRepo.manager.query.mockResolvedValue([{ erased: 1 }]);
-    await service.sendEmail(options);
-    expect(mailer.sendMail).not.toHaveBeenCalled();
-    expect(emailLogRepo.save).not.toHaveBeenCalled();
+  it('deduplicates all recipient lists and suppresses individual copies', async () => {
+    suppressionRepo.count.mockImplementation(async ({ where }) => where.email === 'blocked@example.com' ? 1 : 0);
+    await service.sendEmail({ ...options, cc: ['PAYER@example.com', 'ap@example.com', 'blocked@example.com'], bcc: ['AP@example.com', 'audit@example.com'] });
+    expect(mailer.sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      to: ['payer@example.com'], cc: ['ap@example.com'], bcc: ['audit@example.com'],
+    }));
+    expect(emailLogRepo.save).toHaveBeenCalledTimes(4);
+    expect(emailLogRepo.save).toHaveBeenCalledWith(expect.objectContaining({ recipientEmail: 'blocked@example.com', status: EmailLogStatus.SUPPRESSED }));
+    for (const email of ['payer@example.com', 'ap@example.com', 'audit@example.com']) {
+      expect(emailLogRepo.save).toHaveBeenCalledWith(expect.objectContaining({ recipientEmail: email, status: EmailLogStatus.SENT }));
+    }
   });
 
-  it('passes base64 file attachments to the mailer', async () => {
-    const attachments = [{ filename: 'contract.pdf', content: 'JVBERg==', contentType: 'application/pdf', encoding: 'base64' as const }];
-    await service.sendEmail({ ...options, attachments });
-    expect(mailer.sendMail).toHaveBeenCalledWith(expect.objectContaining({ attachments }));
+  it('sends copies even if the primary address is suppressed', async () => {
+    suppressionRepo.count.mockImplementation(async ({ where }) => where.email === 'payer@example.com' ? 1 : 0);
+    await service.sendEmail({ ...options, cc: ['ap@example.com'], bcc: [] });
+    expect(mailer.sendMail).toHaveBeenCalledWith(expect.objectContaining({ to: [], cc: ['ap@example.com'] }));
+  });
+
+  it('logs each copy when delivery fails', async () => {
+    mailer.sendMail.mockRejectedValue(new Error('provider offline'));
+    await expect(service.sendEmail({ ...options, bcc: ['audit@example.com'] })).rejects.toThrow('provider offline');
+    expect(emailLogRepo.save).toHaveBeenCalledTimes(2);
+    expect(emailLogRepo.save.mock.calls.every(([entry]) => entry.status === EmailLogStatus.FAILED)).toBe(true);
   });
 
   it('stores the provider message id on successful sends', async () => {

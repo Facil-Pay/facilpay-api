@@ -29,6 +29,44 @@ export class EmailService {
     this.appUrl = this.configService.get<string>('APP_URL', 'http://localhost:3000');
   }
 
+  private async sendWithCopies(options: Parameters<EmailService['sendEmail']>[0]): Promise<void> {
+    const seen = new Set<string>();
+    const recipients: Array<{ email: string; kind: 'to' | 'cc' | 'bcc' }> = [];
+    for (const [kind, emails] of [['to', [options.to]], ['cc', options.cc ?? []], ['bcc', options.bcc ?? []]] as const) {
+      for (const value of emails) {
+        const email = value.trim().toLowerCase();
+        if (!seen.has(email)) { seen.add(email); recipients.push({ email, kind }); }
+      }
+    }
+    const active: typeof recipients = [];
+    const log = (recipient: typeof recipients[number], status: EmailLogStatus, messageId: string | null = null, errorMessage?: string) =>
+      this.emailLogRepo.save({ eventType: options.eventType, recipientEmail: recipient.email,
+        recipientRole: options.recipientRole, subject: options.subject, status,
+        paymentId: options.paymentId ?? null, refundId: options.refundId ?? null,
+        providerMessageId: messageId, errorMessage });
+    for (const recipient of recipients) {
+      if (await this.suppressionRepo.count({ where: { email: recipient.email } })) {
+        await log(recipient, EmailLogStatus.SUPPRESSED, null, 'Recipient address is suppressed');
+      } else active.push(recipient);
+    }
+    if (!active.length) return;
+    const locale = normalizeLocale(options.locale);
+    let info: any;
+    try {
+      info = await this.mailerService.sendMail({
+        to: active.filter(r => r.kind === 'to').map(r => r.email),
+        cc: active.filter(r => r.kind === 'cc').map(r => r.email),
+        bcc: active.filter(r => r.kind === 'bcc').map(r => r.email),
+        subject: options.subject, template: resolveTemplatePath(options.templateName, locale),
+        context: { ...options.templateData, locale, appUrl: this.appUrl, year: new Date().getFullYear() },
+      });
+    } catch (error) {
+      for (const recipient of active) await log(recipient, EmailLogStatus.FAILED, null, error instanceof Error ? error.message : String(error));
+      throw error;
+    }
+    for (const recipient of active) await log(recipient, EmailLogStatus.SENT, typeof info?.messageId === 'string' ? info.messageId : null);
+  }
+
   private getUnsubscribeUrl(recipientEmail: string): string {
     const encoded = Buffer.from(recipientEmail).toString('base64');
     return `${this.appUrl}/unsubscribe?email=${encoded}`;
@@ -51,6 +89,8 @@ export class EmailService {
   private async deliverEmail(options: {
     attachments?: Array<{ filename: string; contentType: string; content: string; encoding: 'base64' }>;
     to: string;
+    cc?: string[];
+    bcc?: string[];
     subject: string;
     templateName: string;
     templateData: Record<string, any>;
@@ -61,17 +101,8 @@ export class EmailService {
     refundId?: string;
     includeUnsubscribe?: boolean;
     locale?: string | null;
-  }, emailLogRepository: Repository<EmailLog>): Promise<void> {
-    // Queued notifications must not recreate personal email logs after erasure.
-    if (options.paymentId || options.invoiceId) {
-      const erased = await emailLogRepository.manager.query(
-        `SELECT 1 FROM "customers" c WHERE c."erasedAt" IS NOT NULL AND (
-          c."id"::text IN (SELECT "customerId"::text FROM "payments" WHERE "id"::text = $1 AND "customerId" IS NOT NULL)
-          OR c."email" IN (SELECT "customerEmail" FROM "invoices" WHERE "id"::text = $2)
-        ) LIMIT 1`, [options.paymentId ?? null, options.invoiceId ?? null],
-      );
-      if (erased.length) return;
-    }
+  }): Promise<void> {
+    if (options.cc?.length || options.bcc?.length) return this.sendWithCopies(options);
     const locale = normalizeLocale(options.locale);
     const context: Record<string, any> = {
       ...options.templateData,

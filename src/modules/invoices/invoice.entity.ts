@@ -8,10 +8,12 @@ import {
   UpdateDateColumn,
   Unique,
 } from 'typeorm';
+import type { EarlyPaymentDiscount, LateFee } from './invoice-terms';
 import { InvoiceLineItem } from './invoice-line-item.entity';
 
 export enum InvoiceStatus {
   DRAFT = 'DRAFT',
+  PENDING_APPROVAL = 'pending_approval',
   OPEN = 'OPEN',
   PAID = 'PAID',
   VOID = 'VOID',
@@ -23,6 +25,43 @@ export enum InvoiceStatus {
 @Unique('UQ_invoices_merchant_number', ['merchantId', 'number'])
 @Index('IDX_invoices_merchant_status', ['merchantId', 'status'])
 export class Invoice {
+
+  @Column({ type: 'text', array: true, default: () => "'{}'" })
+  ccEmails: string[] = [];
+
+  @Column({ type: 'text', array: true, default: () => "'{}'" })
+  bccEmails: string[] = [];
+
+  @Column({ type: 'jsonb', nullable: true })
+  earlyPaymentDiscount: EarlyPaymentDiscount | null = null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  lateFee: LateFee | null = null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  lateFeeAppliedAt: Date | null = null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  sentAt: Date | null = null;
+
+  @Column({ type: 'uuid', nullable: true })
+  draftedBy: string | null = null;
+
+  @Column({ type: 'uuid', nullable: true })
+  lastEditedBy: string | null = null;
+
+  @Column({ type: 'uuid', nullable: true })
+  approvedBy: string | null = null;
+
+  @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })
+  amountPaid: string = '0.00';
+
+  @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })
+  discountApplied: string = '0.00';
+
+  @Column({ type: 'text', array: true, default: () => "'{}'" })
+  reminderKeys: string[] = [];
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
@@ -62,7 +101,7 @@ export class Invoice {
   @Column({ type: 'timestamp with time zone' })
   dueDate: Date;
 
-  @Column({ type: 'varchar', length: 16, default: InvoiceStatus.DRAFT })
+  @Column({ type: 'varchar', length: 20, default: InvoiceStatus.DRAFT })
   status: InvoiceStatus;
 
   @Column({ type: 'uuid', nullable: true })

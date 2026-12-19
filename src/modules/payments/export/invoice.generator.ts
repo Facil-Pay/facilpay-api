@@ -32,6 +32,9 @@ export interface StandaloneInvoiceData {
     taxRate: string | number;
     taxAmount: string | number;
     total: string | number;
+    discountAmount?: string;
+    discountDeadline?: Date | null;
+    amountDue?: string;
     dueDate: Date;
     createdAt: Date;
     lineItems: Array<{
@@ -421,9 +424,17 @@ export function generateStandaloneInvoicePdf(
   y += 18;
   labelRow(doc, `${t("Tax")} (${number(invoice.taxRate)}%)`, `${amount(invoice.taxAmount, invoice.currency)}`, y);
   y += 20;
+  if (Number(invoice.discountAmount ?? 0) > 0) {
+    labelRow(doc, 'Early payment discount' + (invoice.discountDeadline ? ' (before ' + invoice.discountDeadline.toISOString() + ')' : ''), '-' + invoice.discountAmount + ' ' + invoice.currency, y);
+    y += 20;
+  }
   doc.font('Helvetica-Bold').fontSize(11).fillColor(brand.primaryColor)
-    .text(`${t("Total")}: ${amount(invoice.total, invoice.currency)}`, left, y, { width, align: 'right' });
+    .text(`Total: ${(Number(invoice.total) - Number(invoice.discountAmount ?? 0)).toFixed(2)} ${invoice.currency}`, left, y, { width, align: 'right' });
 
+  if (invoice.amountDue !== undefined) {
+    y += 20;
+    labelRow(doc, 'Amount due', invoice.amountDue + ' ' + invoice.currency, y);
+  }
   const footerY = doc.page.height - doc.page.margins.bottom - 30;
   drawHRule(doc, footerY);
   doc.font('Helvetica').fontSize(8).fillColor('#888888')

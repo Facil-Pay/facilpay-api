@@ -9,6 +9,8 @@ import { EmailEventType } from './email-log.entity';
 export interface SendEmailJobData {
   attachments?: Array<{ filename: string; contentType: string; content: string; encoding: 'base64' }>;
   to: string;
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   templateName: string;
   templateData: Record<string, any>;

@@ -1,8 +1,22 @@
+import { ValidateNested } from 'class-validator';
+import { LateFeeDto } from '../../invoices/dto/invoice.dto';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsBoolean, IsArray, IsInt, Min, Max, ArrayMinSize, ArrayMaxSize, IsTimeZone, IsObject, IsNumber, ValidateIf } from 'class-validator';
+import { IsOptional, IsBoolean, IsArray, IsInt, Min, Max, ArrayMinSize, ArrayMaxSize, IsTimeZone, IsObject, IsNumber, ValidateIf, IsString, MaxLength, Matches } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 
 export class UpdateSettingsDto {
+  @ApiPropertyOptional({ type: LateFeeDto, nullable: true })
+  @IsOptional() @ValidateNested() @Type(() => LateFeeDto)
+  lateFee?: LateFeeDto | null;
+
+  @ApiPropertyOptional({ default: false })
+  @ValidateIf((_object, value) => value !== undefined) @IsBoolean()
+  invoiceApprovalRequired?: boolean;
+
+  @ApiPropertyOptional({ nullable: true, minimum: 0, description: 'Approval required strictly above this amount, in invoice currency. Null applies to all amounts.' })
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(9999999999.99)
+  invoiceApprovalThreshold?: number | null;
+
   @ApiPropertyOptional({ nullable: true, minimum: 8, maximum: 3650, description: 'Revoke inactive API keys after this many days; null disables (default).' })
   @ValidateIf((_object, value) => value !== undefined && value !== null)
   @IsInt()
@@ -69,4 +83,23 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsObject()
   refundApprovalThresholds?: Record<string, number> | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Template used to render the Stellar memo attached to payments. ' +
+      'Supported placeholders: {paymentId}, {invoiceNumber}, {reference}. ' +
+      'The rendered memo must fit within Stellar\'s 28-byte text memo limit. ' +
+      'Pass null to disable templated memos.',
+    example: 'INV-{invoiceNumber}',
+    nullable: true,
+    maxLength: 28,
+  })
+  @ValidateIf((_object, value) => value !== undefined && value !== null)
+  @IsString()
+  @MaxLength(28)
+  @Matches(/^[^{}]*(\{(paymentId|invoiceNumber|reference)\}[^{}]*)*$/, {
+    message:
+      'memoTemplate may only contain the placeholders {paymentId}, {invoiceNumber} and {reference}',
+  })
+  memo?: string | null;
 }

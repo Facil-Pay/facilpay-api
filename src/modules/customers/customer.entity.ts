@@ -11,6 +11,13 @@ import {
 @Entity('customers')
 @Index('IDX_customers_merchantId', ['merchantId'])
 export class Customer {
+
+  @Column({ type: 'text', array: true, default: () => "'{}'" })
+  ccEmails: string[] = [];
+
+  @Column({ type: 'text', array: true, default: () => "'{}'" })
+  bccEmails: string[] = [];
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

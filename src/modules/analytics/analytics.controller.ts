@@ -12,9 +12,11 @@ import { User } from '../users/user.entity';
 import {
   AnalyticsService,
   PaymentAnalyticsResult,
+  PaymentLinkSourceAnalyticsResult,
   RefundsDisputesAnalyticsResult,
 } from './analytics.service';
 import { GetPaymentAnalyticsDto } from './dto/get-payment-analytics.dto';
+import { GetPaymentLinkSourceAnalyticsDto } from './dto/get-payment-link-source-analytics.dto';
 
 @ApiTags('analytics')
 @ApiBearerAuth('bearer')
@@ -51,5 +53,23 @@ export class AnalyticsController {
     @Query() query: GetPaymentAnalyticsDto,
   ): Promise<RefundsDisputesAnalyticsResult> {
     return this.analyticsService.getRefundsDisputesAnalytics(user.id, query);
+  }
+
+  @Get('payment-links/sources')
+  @ApiOperation({
+    summary: 'Payment link analytics broken down by referral source',
+    description:
+      'Returns views, completions and revenue per source for the authenticated merchant. Sources come from the `utm_source`, `utm_medium`, `utm_campaign` and `ref` query parameters captured on payment link views and completions; links without UTM data are grouped under `direct`.',
+  })
+  @ApiOkResponse({
+    description:
+      'Per-source payment link analytics with views, completions and revenue.',
+  })
+  @ApiBadRequestResponse({ description: 'Invalid range or source filter.' })
+  getPaymentLinkSources(
+    @CurrentUser() user: User,
+    @Query() query: GetPaymentLinkSourceAnalyticsDto,
+  ): Promise<PaymentLinkSourceAnalyticsResult> {
+    return this.analyticsService.getPaymentLinkSourceAnalytics(user.id, query);
   }
 }

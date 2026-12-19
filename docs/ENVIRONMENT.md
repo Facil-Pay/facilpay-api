@@ -71,6 +71,7 @@ whether it is required in production.
 | --- | --- | --- | --- | --- |
 | `STELLAR_NETWORK` | Stellar network (`TESTNET` or `PUBLIC`) | `TESTNET` | Set **`PUBLIC`** in prod | `PUBLIC` |
 | `STELLAR_HORIZON_URL` | Horizon endpoint | `https://horizon-testnet.stellar.org` | No | `https://horizon.stellar.org` |
+| `STELLAR_SOROBAN_RPC_URL` | Soroban RPC endpoint for SEP-41 metadata and events | Network-specific public endpoint | No | `https://soroban-testnet.stellar.org` |
 | `STELLAR_BASE_FEE` | Base fee (stroops) | `100` | No | `100` |
 | `STELLAR_SOURCE_SECRET` | Secret key of the platform distribution account | *(placeholder)* | **Yes** | `S...` |
 | `PAYOUT_DAILY_LIMIT` | Default maximum total of `POST /v1/payouts` per merchant, currency and UTC day (admins can override per merchant) | `10000` | No | `5000` |
@@ -126,6 +127,7 @@ used for IP allowlist / geo-restriction checks.
 | --- | --- | --- | --- | --- |
 | `PAYMENT_DEFAULT_EXPIRY_SECONDS` | Seconds before a PENDING payment expires | `1800` | No | `1800` |
 | `PAYMENT_MAX_REFUNDS_PER_PAYMENT` | Max refunds per payment | `20` | No | `20` |
+| `PAYMENT_MAX_TOTAL_LIFETIME_SECONDS` | Maximum total lifetime for a pending payment including extensions (seconds) | `7200` | No | `7200` |
 | `RECURRING_PAYMENT_AUTO_PAUSE_FAILURES` | Consecutive failures before a recurring plan auto-pauses | `3` | No | `3` |
 | `IDEMPOTENCY_TTL_HOURS` | Idempotency key time-to-live (hours) | `24` | No | `24` |
 

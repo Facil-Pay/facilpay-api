@@ -117,6 +117,84 @@ endpoint:
 - **Password reset** — completing a password reset revokes **all** refresh
   tokens for the user, signing out every session.
 
+## Custom domains for hosted checkout and payment links
+
+Merchants can serve hosted checkout pages and payment links from their own
+branded host (for example `pay.theirbrand.com`) instead of the default
+FacilPay host.
+
+### Registering a domain
+
+`POST /v1/merchants/me/domains` registers a domain for the authenticated
+merchant and returns a TXT verification record that must be published in the
+domain's DNS zone:
+
+```json
+{
+  "id": "9c1e4b7a-...",
+  "domain": "pay.theirbrand.com",
+  "verified": false,
+  "verificationRecord": {
+    "type": "TXT",
+    "name": "_facilpay-verification.pay.theirbrand.com",
+    "value": "facilpay-verify=..."
+  }
+}
+```
+
+Rules:
+
+- A domain can belong to **only one merchant**. Registering a domain that is
+  already claimed by another merchant is rejected.
+- Newly registered domains start with `verified = false`.
+
+### Verification
+
+A background job periodically resolves the TXT record for each pending domain.
+When the expected value is found, the domain is marked `verified = true`.
+
+### Usage in hosted URLs
+
+- Hosted checkout and payment link URLs are built from the merchant's
+  **verified** domain.
+- **Unverified domains are never used in links**; until verification succeeds
+  (or when no verified domain exists) links fall back to the default host.
+- Removing a domain (`DELETE /v1/merchants/me/domains/:id`) immediately falls
+  back to the default host for any links generated afterwards.
+
+## Terms-of-service consent capture
+
+Checkout sessions can require the buyer to accept the merchant's terms of
+service before the session can be completed.
+
+### Configuration
+
+When creating a checkout session, pass:
+
+```json
+{
+  "consentCollection": { "termsOfService": "required" },
+  "termsUrl": "https://theirbrand.com/terms"
+}
+```
+
+- `consentCollection.termsOfService` may be `"required"` or omitted.
+- `termsUrl` is the URL shown to the buyer and recorded with the consent.
+- Sessions created **without** `consentCollection` behave exactly as before.
+
+### Enforcement
+
+- If `consentCollection.termsOfService` is `"required"`, completing the session
+  without recorded consent is rejected with **`422 Unprocessable Entity`**.
+- When consent is given, the consent timestamp and the buyer's IP address are
+  stored on the session.
+
+### Response and exports
+
+Consent data (the consent configuration, `termsUrl`, consent timestamp and
+consent IP) is returned on the session response and included in session
+exports.
+
 ## Related files
 
 - `src/modules/sessions/sessions.controller.ts`
@@ -124,3 +202,6 @@ endpoint:
 - `src/modules/sessions/dto/session.dto.ts`
 - `src/modules/auth/entities/session.entity.ts`
 - `src/modules/auth/auth.service.ts` (logout, refresh, password reset)
+- `src/modules/merchants/` (custom domain registration and verification)
+- `src/modules/payment-links/` (hosted link host resolution)
+- `src/modules/checkout-sessions/` (consent collection and enforcement)

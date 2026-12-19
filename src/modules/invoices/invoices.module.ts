@@ -1,3 +1,6 @@
+import { InvoiceAccessGuard } from './invoice-access.guard';
+import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { Role } from '../auth/entities/role.entity';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -17,14 +20,14 @@ import { InvoicesService } from './invoices.service';
 @Module({
   imports: [
     ConfigModule,
-    TypeOrmModule.forFeature([InvoiceAttachment, Invoice, InvoiceLineItem, InvoiceSequence, MerchantSettings]),
+    TypeOrmModule.forFeature([Invoice, InvoiceLineItem, InvoiceSequence, MerchantSettings, Role]),
     NotificationsModule,
     PaymentsModule,
     ProductsModule,
     WebhooksModule,
   ],
   controllers: [InvoicesController, PublicInvoicesController],
-  providers: [InvoicesService],
+  providers: [InvoicesService, InvoiceAccessGuard, PermissionsGuard],
   exports: [InvoicesService],
 })
 export class InvoicesModule {}

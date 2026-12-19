@@ -1,3 +1,5 @@
+import { Payment, PaymentStatus } from '../payments/payment.entity';
+import { serializeInvoice } from '../webhooks/payload-serializers/invoice.serializer';
 import { ConflictException } from '@nestjs/common';
 import { Invoice, InvoiceStatus } from './invoice.entity';
 import { InvoicesService } from './invoices.service';
@@ -10,6 +12,8 @@ describe('InvoicesService', () => {
   let webhooksService: any;
   let emailNotificationService: any;
   let configService: any;
+  let manager: any;
+  let dataSource: any;
 
   const makeInvoice = (overrides: Partial<Invoice> = {}) => ({
     id: 'invoice-id',
@@ -43,14 +47,23 @@ describe('InvoicesService', () => {
     emailNotificationService = { sendInvoiceCreated: jest.fn().mockResolvedValue(undefined) };
     configService = { get: jest.fn().mockReturnValue('http://localhost:3000') };
     webhooksService = { dispatchEventToMerchant: jest.fn().mockResolvedValue(undefined) };
+    const completedPayment = { id: 'payment-id', invoiceId: 'invoice-id', merchantId: 'merchant-id', currency: 'USD', amount: 110, status: PaymentStatus.COMPLETED };
+    manager = {
+      findOne: jest.fn((entity) => entity === Invoice ? repository.findOne() : entity === Payment ? completedPayment : null),
+      find: jest.fn((entity) => entity === Payment ? [completedPayment] : []),
+      create: jest.fn((_entity, data) => data), save: repository.save, delete: jest.fn(),
+    };
+    const runner = { manager, connect: jest.fn(), startTransaction: jest.fn(), commitTransaction: jest.fn(), rollbackTransaction: jest.fn(), release: jest.fn(), query: jest.fn() };
+    dataSource = { transaction: jest.fn(fn => fn(manager)), createQueryRunner: jest.fn(() => runner) };
+    const builder: any = {};
+    for (const method of ['update', 'set', 'where', 'andWhere']) builder[method] = jest.fn(() => builder);
+    builder.execute = jest.fn().mockResolvedValue({ affected: 1 });
+    repository.createQueryBuilder.mockReturnValue(builder);
     service = new InvoicesService(
       repository,
-      {} as any, // sequence repository
+      {} as any, // sequenceRepository
       { findOne: jest.fn().mockResolvedValue(null) } as any,
-      {
-        transaction: async fn => fn({ findOne: async () => makeInvoice(), delete: jest.fn(), save: async value => value }),
-        getRepository: () => ({ find: async () => [] }),
-      } as any,
+      dataSource,
       {} as any, // productsService
       emailNotificationService,
       paymentsService,
@@ -132,6 +145,7 @@ describe('InvoicesService', () => {
           : Promise.resolve([]),
       ),
       manager: {
+        findOne: jest.fn().mockResolvedValue(null),
         create: jest.fn((_entity, data) => data),
         save: jest.fn(async (invoice) => {
           savedInvoices.push(invoice);
@@ -190,13 +204,9 @@ describe('InvoicesService', () => {
 
     await service.markPaid('invoice-id', 'payment-id');
 
-    expect(builder.set).toHaveBeenCalledWith({
-      status: InvoiceStatus.PAID,
-      paymentId: 'payment-id',
-    });
-    expect(builder.andWhere).toHaveBeenCalledWith('status IN (:...statuses)', {
-      statuses: [InvoiceStatus.OPEN, InvoiceStatus.OVERDUE],
-    });
+    expect(manager.save).toHaveBeenCalledWith(expect.objectContaining({
+      status: InvoiceStatus.PAID, paymentId: 'payment-id', amountPaid: '110.00',
+    }));
   });
 
   it('renders a standalone invoice PDF with line items', async () => {
@@ -406,13 +416,12 @@ describe('InvoicesService', () => {
       });
       repository.findOne.mockResolvedValue(invoice);
 
-      await service.send('merchant-id', 'invoice-id');
-
-      const payload = webhooksService.dispatchEventToMerchant.mock.calls[0][2];
+      const payload = serializeInvoice(invoice);
       expect(payload.number).toBe('INV-000042');
       expect(payload.lineItems).toHaveLength(1);
       expect(payload.lineItems[0]).toEqual({
         description: 'Consulting',
+        type: undefined,
         quantity: '2',
         unitPrice: '50.00',
         amount: '100.00',

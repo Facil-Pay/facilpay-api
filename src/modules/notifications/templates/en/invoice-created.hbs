@@ -6,5 +6,6 @@
   <p>You have received invoice {{invoiceNumber}} for {{formattedAmount}}.</p>
   <p>Due date: {{dueDate}}</p>
   <p><a href="{{payUrl}}">View and pay invoice</a></p>
+  {{#if lateFeeAmount}}<p>A late payment fee of {{lateFeeAmount}} {{currency}} is included in the amount due.</p>{{/if}}
 </body>
 </html>

@@ -4,6 +4,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 
 ## Getting Started
 
+- [Architecture](./ARCHITECTURE.md) — Module map and request lifecycle
 - [Environment Configuration](./ENVIRONMENT.md) — Required and optional environment variables
 - [Testing](./TESTING.md) — How to run and write unit and e2e tests
 - [Database Migrations](./DATABASE_MIGRATIONS.md) — Creating and running migrations
@@ -79,6 +80,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 ## Operations and Monitoring
 
 - [Health Checks](./HEALTH_CHECKS.md) — Service health endpoints
+- [Deployment](./DEPLOYMENT.md) — Production deployment guide
 - [Observability](./OBSERVABILITY.md) — Logging, metrics, and tracing
 - [Audit Log](./AUDIT_LOG.md) — User action auditing
 - [Exports](./EXPORTS.md) — Data export for compliance (GDPR)

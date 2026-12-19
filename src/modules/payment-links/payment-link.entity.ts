@@ -93,6 +93,9 @@ export class PaymentLink {
   @Column({ type: 'varchar', length: 2048, nullable: true })
   cancelUrl: string | null = null;
 
+  @Column({ type: 'varchar', length: 16, nullable: true, default: null })
+  locale: string | null = null;
+
   @Column()
   merchantId: string;
 

@@ -603,13 +603,17 @@ export class EmailNotificationService {
       currency: string;
       dueDate: string;
       payUrl: string;
-      invoiceId?: string;
-      attachments?: SendEmailJobData['attachments'];
+      ccEmails?: string[];
+      bccEmails?: string[];
+      lateFeeAmount?: string;
     },
+    jobId?: string,
   ): Promise<void> {
     const { attachments, invoiceId, ...templateData } = data;
     await this.enqueue({
       to,
+      cc: data.ccEmails,
+      bcc: data.bccEmails,
       subject: `Invoice ${data.invoiceNumber} from FacilPay`,
       invoiceId,
       attachments,
@@ -621,7 +625,7 @@ export class EmailNotificationService {
       },
       eventType: EmailEventType.INVOICE_CREATED,
       recipientRole: 'payer',
-    });
+    }, jobId);
   }
 
   /**

@@ -25,8 +25,11 @@ import {
 } from '@nestjs/swagger';
 import { CheckoutSessionsService } from './checkout-sessions.service';
 import {
+  AddCheckoutLineItemDto,
   ApplyCheckoutCouponDto,
+  CompleteCheckoutSessionDto,
   CreateCheckoutSessionDto,
+  UpdateLineItemQuantityDto,
 } from './dto/create-checkout-session.dto';
 import { CheckoutSession } from './entities/checkout-session.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -43,7 +46,10 @@ export class CheckoutSessionsController {
   @ApiBearerAuth('bearer')
   @ApiOperation({
     summary: 'Create a new checkout session',
-    description: 'Creates a one-time checkout session with line items. Returns a publicId for the payer URL.',
+    description:
+      'Creates a one-time checkout session with line items. Returns a publicId for the payer URL. ' +
+      'Optionally configure consent collection (e.g. `consentCollection: { termsOfService: "required" }`) ' +
+      'together with a `termsUrl`; when required, completion is rejected with 422 until the payer accepts the terms.',
   })
   @ApiOkResponse({
     description: 'Checkout session created',
@@ -53,12 +59,18 @@ export class CheckoutSessionsController {
         publicId: 'abc123def456',
         merchantId: 'abc123-merchant-uuid',
         lineItems: [{ name: 'Product 1', quantity: 2, unitAmount: 1000 }],
+        crossSellProductIds: ['123e4567-e89b-12d3-a456-426614174001'],
+        locale: 'auto',
         currency: 'USD',
         total: 2000,
         successUrl: 'https://example.com/success',
         cancelUrl: 'https://example.com/cancel',
         expiresAt: '2026-01-26T12:00:00.000Z',
         status: 'OPEN',
+        consentCollection: { termsOfService: 'required' },
+        termsUrl: 'https://example.com/terms',
+        termsAcceptedAt: null,
+        termsAcceptedIp: null,
         createdAt: '2026-01-26T10:30:00.000Z',
       },
     },
@@ -137,7 +149,9 @@ export class CheckoutSessionsPublicController {
   @Get(':publicId/public')
   @ApiOperation({
     summary: 'Get public checkout session',
-    description: 'Returns public checkout session info for payers. No authentication required.',
+    description:
+      'Returns public checkout session info for payers. No authentication required. ' +
+      'Includes consent configuration (`consentCollection`, `termsUrl`) and recorded consent data when present.',
   })
   @ApiOkResponse({
     description: 'Public checkout session details',
@@ -146,7 +160,30 @@ export class CheckoutSessionsPublicController {
         merchantDisplayName: 'My Store',
         merchantLogo: 'https://storage.example.com/logo.png',
         primaryColor: '#1a1a2e',
-        lineItems: [{ name: 'Product 1', quantity: 2, unitAmount: 1000 }],
+        lineItems: [
+          {
+            id: '123e4567-e89b-12d3-a456-426614174002',
+            name: 'Product 1',
+            quantity: 2,
+            unitAmount: 1000,
+            adjustableQuantity: { enabled: true, min: 1, max: 10 },
+          },
+        ],
+        crossSellProducts: [
+          {
+            id: '123e4567-e89b-12d3-a456-426614174001',
+            name: 'Related Product',
+            unitAmount: 1500,
+            unitAmountFormatted: 'USD 15.00',
+            currency: 'USD',
+          },
+        ],
+        locale: 'en',
+        uiStrings: {
+          payNow: 'Pay now',
+          total: 'Total',
+          applyCoupon: 'Apply coupon',
+        },
         subtotalFormatted: 'USD 20.00',
         discountFormatted: 'USD 2.00',
         couponCode: 'SPRING10',
@@ -155,6 +192,10 @@ export class CheckoutSessionsPublicController {
         isExpired: false,
         successUrl: 'https://example.com/success',
         cancelUrl: 'https://example.com/cancel',
+        consentCollection: { termsOfService: 'required' },
+        termsUrl: 'https://example.com/terms',
+        termsAcceptedAt: null,
+        termsAcceptedIp: null,
       },
     },
   })
@@ -163,7 +204,8 @@ export class CheckoutSessionsPublicController {
   async getPublic(
     @Param('publicId') publicId: string,
   ): Promise<object> {
-    const { session, branding } = await this.service.getPublicSession(publicId);
+    const { session, branding, crossSellProducts, locale, uiStrings } =
+      await this.service.getPublicSession(publicId);
 
     const isExpired = session.status === 'EXPIRED' || 
                       (session.status === 'OPEN' && new Date() > session.expiresAt);
@@ -173,11 +215,18 @@ export class CheckoutSessionsPublicController {
       merchantLogo: branding.logo,
       primaryColor: branding.primaryColor,
       lineItems: session.lineItems,
+      crossSellProducts,
+      locale,
+      uiStrings,
       ...this.formatAmounts(session),
       status: session.status,
       isExpired,
       successUrl: session.successUrl,
       cancelUrl: session.cancelUrl,
+      consentCollection: session.consentCollection ?? null,
+      termsUrl: session.termsUrl ?? null,
+      termsAcceptedAt: session.termsAcceptedAt ?? null,
+      termsAcceptedIp: session.termsAcceptedIp ?? null,
     };
   }
 
@@ -214,6 +263,37 @@ export class CheckoutSessionsPublicController {
   async removeCoupon(@Param('publicId') publicId: string): Promise<object> {
     const session = await this.service.removeCoupon(publicId);
     return this.formatAmounts(session);
+  }
+
+  @Post(':publicId/complete')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Complete a checkout session',
+    description:
+      'Completes an OPEN checkout session. When the session requires terms-of-service consent, ' +
+      'the payer must accept the terms; the consent timestamp and IP are stored on the session. ' +
+      'No authentication required.',
+  })
+  @ApiOkResponse({ description: 'Checkout session completed' })
+  @ApiBadRequestResponse({ description: 'Session is not open' })
+  @ApiNotFoundResponse({ description: 'Session not found' })
+  @ApiGoneResponse({ description: 'Session has expired' })
+  @ApiUnprocessableEntityResponse({
+    description: 'Required terms-of-service consent was not given',
+  })
+  async complete(
+    @Param('publicId') publicId: string,
+    @Body() dto: CompleteCheckoutSessionDto,
+  ): Promise<object> {
+    const session = await this.service.complete(publicId, dto);
+    return {
+      status: session.status,
+      ...this.formatAmounts(session),
+      consentCollection: session.consentCollection ?? null,
+      termsUrl: session.termsUrl ?? null,
+      termsAcceptedAt: session.termsAcceptedAt ?? null,
+      termsAcceptedIp: session.termsAcceptedIp ?? null,
+    };
   }
 
   private formatAmounts(session: CheckoutSession) {

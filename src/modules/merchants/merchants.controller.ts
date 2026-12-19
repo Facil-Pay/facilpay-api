@@ -1,4 +1,4 @@
-import { Controller, Patch, Get, Put, Body, UseGuards, UseInterceptors, UploadedFile, Post, Param } from '@nestjs/common';
+import { Controller, Patch, Get, Put, Body, UseGuards, UseInterceptors, UploadedFile, Post, Param, Delete } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiTags,
@@ -6,9 +6,12 @@ import {
   ApiBearerAuth,
   ApiBody,
   ApiOkResponse,
+  ApiCreatedResponse,
   ApiUnauthorizedResponse,
   ApiBadRequestResponse,
   ApiForbiddenResponse,
+  ApiConflictResponse,
+  ApiNotFoundResponse,
   ApiConsumes,
 } from '@nestjs/swagger';
 import { MerchantSecurityService } from './merchant-security.service';
@@ -27,6 +30,8 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { User } from '../users/user.entity';
 import { MerchantLimitsService } from './merchant-limits.service';
 import { UpsertMerchantLimitsDto } from './dto/upsert-merchant-limits.dto';
+import { RegisterDomainDto } from './dto/register-domain.dto';
+import { MerchantDomain } from './entities/merchant-domain.entity';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../../common/constants/roles';
@@ -311,7 +316,11 @@ export class MerchantsController {
   @Patch('me/settings')
   @ApiOperation({
     summary: 'Update merchant settings',
-    description: 'Updates the settings for the authenticated merchant.',
+    description:
+      'Updates the settings for the authenticated merchant. ' +
+      'Includes the optional `memoTemplate` used to render Stellar payment memos; ' +
+      'supported placeholders are `{paymentId}`, `{invoiceNumber}` and `{reference}`. ' +
+      'Templates that may render longer than Stellar\'s 28-byte text memo limit are rejected.',
   })
   @ApiBody({ type: UpdateSettingsDto })
   @ApiOkResponse({
@@ -322,17 +331,107 @@ export class MerchantsController {
         merchantId: 'abc123-merchant-uuid',
         remindersEnabled: false,
         reminderOffsets: [0, 7],
+        memoTemplate: 'INV-{invoiceNumber}',
         createdAt: '2026-01-26T10:00:00.000Z',
         updatedAt: '2026-01-26T12:00:00.000Z',
       },
     },
   })
-  @ApiBadRequestResponse({ description: 'Validation failed.' })
+  @ApiBadRequestResponse({
+    description: 'Validation failed (e.g. memo template may exceed the 28-byte memo limit).',
+  })
   @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
   updateSettings(
     @Body() dto: UpdateSettingsDto,
     @CurrentUser() user: User,
   ): Promise<MerchantSettings> {
     return this.security.upsertSettings(user.id, dto);
+  }
+
+  // ============ Custom Domain Endpoints ============
+
+  @Post('me/domains')
+  @ApiOperation({
+    summary: 'Register a custom domain',
+    description:
+      'Registers a custom domain for hosted checkout and payment links and returns the TXT ' +
+      'verification record that must be published in DNS. The domain is not used in links ' +
+      'until it has been verified.',
+  })
+  @ApiBody({ type: RegisterDomainDto })
+  @ApiCreatedResponse({
+    description: 'Domain registered; publish the returned TXT record to verify it.',
+    schema: {
+      example: {
+        id: '123e4567-e89b-12d3-a456-426614174000',
+        merchantId: 'abc123-merchant-uuid',
+        domain: 'pay.theirbrand.com',
+        verified: false,
+        verificationRecord: {
+          type: 'TXT',
+          name: '_facilpay-verification.pay.theirbrand.com',
+          value: 'facilpay-verify=abc123def456',
+        },
+        createdAt: '2026-01-26T10:00:00.000Z',
+        updatedAt: '2026-01-26T10:00:00.000Z',
+      },
+    },
+  })
+  @ApiBadRequestResponse({ description: 'Invalid domain name.' })
+  @ApiConflictResponse({ description: 'Domain is already registered to another merchant.' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
+  registerDomain(
+    @Body() dto: RegisterDomainDto,
+    @CurrentUser() user: User,
+  ): Promise<MerchantDomain> {
+    return this.merchantsService.registerDomain(user.id, dto);
+  }
+
+  @Get('me/domains')
+  @ApiOperation({
+    summary: 'List custom domains',
+    description: 'Returns all custom domains registered by the authenticated merchant.',
+  })
+  @ApiOkResponse({
+    description: 'Registered domains.',
+    schema: {
+      example: [
+        {
+          id: '123e4567-e89b-12d3-a456-426614174000',
+          merchantId: 'abc123-merchant-uuid',
+          domain: 'pay.theirbrand.com',
+          verified: true,
+          verifiedAt: '2026-01-26T11:00:00.000Z',
+          createdAt: '2026-01-26T10:00:00.000Z',
+          updatedAt: '2026-01-26T11:00:00.000Z',
+        },
+      ],
+    },
+  })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
+  listDomains(@CurrentUser() user: User): Promise<MerchantDomain[]> {
+    return this.merchantsService.listDomains(user.id);
+  }
+
+  @Delete('me/domains/:domainId')
+  @ApiOperation({
+    summary: 'Remove a custom domain',
+    description:
+      'Removes a custom domain from the authenticated merchant. Hosted checkout and payment ' +
+      'links fall back to the default host.',
+  })
+  @ApiOkResponse({
+    description: 'Domain removed.',
+    schema: {
+      example: { removed: true, domainId: '123e4567-e89b-12d3-a456-426614174000' },
+    },
+  })
+  @ApiNotFoundResponse({ description: 'Domain not found for this merchant.' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
+  removeDomain(
+    @Param('domainId') domainId: string,
+    @CurrentUser() user: User,
+  ): Promise<{ removed: boolean; domainId: string }> {
+    return this.merchantsService.removeDomain(user.id, domainId);
   }
 }

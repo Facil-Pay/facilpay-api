@@ -12,6 +12,7 @@ export type ExportType =
   | 'invoices'
   | 'refunds'
   | 'ledger'
+  | 'checkout_sessions'
   | 'quickbooks_iif'
   | 'quickbooks_csv'
   | 'xero_csv';
@@ -218,6 +219,14 @@ export class DatabaseExportsSource implements ExportsSource {
         alias: 'l',
         currency: true,
         status: false,
+      },
+      checkout_sessions: {
+        select:
+          'cs."id", cs."merchantId", cs."status", cs."currency", cs."amount", cs."consentCollection", cs."termsUrl", cs."consentGivenAt", cs."consentIp", cs."createdAt", cs."updatedAt"',
+        from: '"checkout_sessions" cs',
+        alias: 'cs',
+        currency: true,
+        status: true,
       },
     };
     const query = queries[resource];
@@ -1177,13 +1186,29 @@ export const EXPORT_COLUMNS: Record<ExportType, string[]> = {
     'referenceId',
     'transactionId',
   ],
+  checkout_sessions: [
+    'id',
+    'merchantId',
+    'status',
+    'currency',
+    'amount',
+    'consentCollection',
+    'termsUrl',
+    'consentGivenAt',
+    'consentIp',
+    'createdAt',
+    'updatedAt',
+  ],
   quickbooks_iif: [],
   quickbooks_csv: [],
   xero_csv: [],
 };
 
 const ACCOUNTING_COLUMNS: Record<
-  Exclude<ExportType, 'payments' | 'customers' | 'invoices' | 'refunds' | 'ledger'>,
+  Exclude<
+    ExportType,
+    'payments' | 'customers' | 'invoices' | 'refunds' | 'ledger' | 'checkout_sessions'
+  >,
   string[]
 > = {
   quickbooks_iif: [],
@@ -1339,6 +1364,33 @@ export function buildXeroCsv(entries: AccountingEntry[]): string {
     '*Currency': entry.currency,
   }));
   return buildCsv(ACCOUNTING_COLUMNS.xero_csv, rows);
+}
+
+/**
+ * Flatten checkout session consent fields so they are exported as scalar
+ * columns (consentCollection, termsUrl, consentGivenAt, consentIp) rather than
+ * nested JSON.
+ */
+export function normalizeCheckoutSessionRow(
+  row: Record<string, unknown>,
+): Record<string, unknown> {
+  const consentCollection = row.consentCollection;
+  const termsOfService =
+    consentCollection && typeof consentCollection === 'object'
+      ? (consentCollection as Record<string, unknown>).termsOfService
+      : consentCollection;
+  return {
+    ...row,
+    consentCollection:
+      termsOfService === undefined || termsOfService === null
+        ? ''
+        : typeof termsOfService === 'string'
+          ? termsOfService
+          : JSON.stringify(termsOfService),
+    termsUrl: row.termsUrl ?? '',
+    consentGivenAt: row.consentGivenAt ?? '',
+    consentIp: row.consentIp ?? '',
+  };
 }
 
 export function sanitizeCsvCell(value: unknown): string {
@@ -1690,10 +1742,14 @@ export class ExportsService {
         continue;
       }
       for (const row of batch) {
+        const normalizedRow =
+          record.type === 'checkout_sessions' ? normalizeCheckoutSessionRow(row) : row;
         if (record.format === 'csv') {
-          chunks.push(header.map((column) => sanitizeCsvCell(row[column])).join(',') + '\n');
+          chunks.push(
+            header.map((column) => sanitizeCsvCell(normalizedRow[column])).join(',') + '\n',
+          );
         } else {
-          chunks.push(JSON.stringify(row));
+          chunks.push(JSON.stringify(normalizedRow));
         }
         rowCount += 1;
       }

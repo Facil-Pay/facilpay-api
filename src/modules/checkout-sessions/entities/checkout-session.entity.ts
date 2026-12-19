@@ -13,12 +13,23 @@ export enum CheckoutSessionStatus {
   EXPIRED = 'EXPIRED',
 }
 
+export type AdjustableQuantity = {
+  enabled: boolean;
+  min?: number;
+  max?: number;
+};
+
 export type LineItem = {
   productId?: string | null;
   name: string;
   description?: string;
   quantity: number;
   unitAmount: number; // In smallest currency unit (e.g., cents)
+  adjustableQuantity?: AdjustableQuantity;
+};
+
+export type ConsentCollection = {
+  termsOfService?: 'required' | 'none';
 };
 
 @Entity('checkout_sessions')
@@ -37,6 +48,14 @@ export class CheckoutSession {
 
   @Column('jsonb', { default: [] })
   lineItems: LineItem[];
+
+  /** Product IDs suggested as cross-sell add-ons at checkout. */
+  @Column('jsonb', { default: [] })
+  crossSellProductIds: string[];
+
+  /** Locale for hosted checkout UI strings; 'auto' uses Accept-Language. */
+  @Column({ type: 'varchar', length: 16, default: 'en' })
+  locale: string;
 
   @Column({ length: 3 })
   currency: string;
@@ -83,6 +102,22 @@ export class CheckoutSession {
 
   @Column({ nullable: true })
   paymentId: string | null;
+
+  /** Consent collection configuration for this session. */
+  @Column('jsonb', { nullable: true })
+  consentCollection: ConsentCollection | null;
+
+  /** URL of the merchant's terms of service. */
+  @Column({ type: 'varchar', length: 2048, nullable: true })
+  termsUrl: string | null;
+
+  /** Timestamp when the buyer accepted the terms of service. */
+  @Column({ type: 'timestamp', nullable: true })
+  consentGivenAt: Date | null;
+
+  /** IP address from which consent was given. */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  consentIp: string | null;
 
   @CreateDateColumn()
   createdAt: Date;

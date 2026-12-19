@@ -1,3 +1,4 @@
+import { normalizeEmails } from '../invoices/invoice-terms';
 import {
   BadRequestException,
   ConflictException,
@@ -53,6 +54,8 @@ export class CustomersService {
       phone: this.normalizeNullableString(dto.phone),
       metadata: dto.metadata ?? null,
       tags: this.normalizeTags(dto.tags),
+      ccEmails: normalizeEmails(dto.ccEmails),
+      bccEmails: normalizeEmails(dto.bccEmails),
     });
 
     const saved = await this.saveWithoutDuplicateEmail(customer);
@@ -116,6 +119,8 @@ export class CustomersService {
   ): Promise<Customer> {
     const customer = await this.findOne(id, merchantId);
 
+    if (dto.ccEmails !== undefined) customer.ccEmails = normalizeEmails(dto.ccEmails);
+    if (dto.bccEmails !== undefined) customer.bccEmails = normalizeEmails(dto.bccEmails);
     if (dto.email !== undefined) {
       customer.email = this.normalizeEmail(dto.email);
     }

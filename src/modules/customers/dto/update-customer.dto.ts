@@ -11,6 +11,20 @@ import {
 } from 'class-validator';
 
 export class UpdateCustomerDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsEmail({}, { each: true })
+  @ApiPropertyOptional({ type: [String], maxItems: 5, description: 'Additional invoice recipients; duplicates removed case-insensitively.' })
+  ccEmails?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsEmail({}, { each: true })
+  @ApiPropertyOptional({ type: [String], maxItems: 5, description: 'Hidden invoice recipients; duplicates removed case-insensitively.' })
+  bccEmails?: string[];
+
   @IsEmail()
   @IsNotEmpty()
   @MaxLength(320)

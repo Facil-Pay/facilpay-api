@@ -8,11 +8,11 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { randomBytes } from 'crypto';
 import { createHash, randomBytes } from 'crypto';
 import { PaymentLink, RESERVED_SLUGS, CustomField } from './payment-link.entity';
 import { PaymentLinkEvent, PaymentLinkEventType } from './entities/payment-link-event.entity';
 import { GetAnalyticsDto, AnalyticsBucketDto } from './dto/get-analytics.dto';
+import { SUPPORTED_LOCALES, DEFAULT_LOCALE, resolveLocale } from '../notifications/i18n';
 import { CouponsService, calculateCouponDiscount } from '../coupons/coupons.service';
 import { CreatePaymentLinkDto } from './dto/create-payment-link.dto';
 import { UpdatePaymentLinkDto } from './dto/update-payment-link.dto';
@@ -27,11 +27,73 @@ import { PaginatedResult } from '../../common/interfaces/paginated-result.interf
 import { AppLogger } from '../logger/logger.service';
 import type { Logger } from 'pino';
 import { UsersService } from '../users/users.service';
+import { MerchantsService } from '../merchants/merchants.service';
+
+export interface UtmParams {
+  utmSource?: string | null;
+  utmMedium?: string | null;
+  utmCampaign?: string | null;
+  ref?: string | null;
+}
+
+export interface SourceBreakdownDto {
+  source: string;
+  views: number;
+  completions: number;
+  revenue: number;
+}
+
+const UTM_MAX_LENGTH = 100;
 
 @Injectable()
 export class PaymentLinksService {
   private readonly logger: Logger;
   private readonly viewDebounceWindowMs = 60 * 60 * 1000; // 1 hour
+
+  /**
+   * Trims and truncates a UTM/referral value to a safe length.
+   * Returns null for empty values.
+   */
+  private sanitizeUtmValue(value: string | null | undefined): string | null {
+    if (value === null || value === undefined) return null;
+    const trimmed = String(value).trim();
+    if (!trimmed) return null;
+    return trimmed.slice(0, UTM_MAX_LENGTH);
+  }
+
+  /**
+   * Sanitises a set of UTM/referral parameters.
+   */
+  sanitizeUtmParams(params?: UtmParams | null): {
+    utmSource: string | null;
+    utmMedium: string | null;
+    utmCampaign: string | null;
+    ref: string | null;
+  } {
+    return {
+      utmSource: this.sanitizeUtmValue(params?.utmSource),
+      utmMedium: this.sanitizeUtmValue(params?.utmMedium),
+      utmCampaign: this.sanitizeUtmValue(params?.utmCampaign),
+      ref: this.sanitizeUtmValue(params?.ref),
+    };
+  }
+
+  /**
+   * Resolves a locale value, supporting `auto` (from Accept-Language) and
+   * falling back to English for unsupported locales.
+   */
+  resolveLinkLocale(locale: string | null | undefined, acceptLanguage?: string | null): string {
+    const raw = (locale ?? '').trim();
+    if (raw.toLowerCase() === 'auto') {
+      return resolveLocale(acceptLanguage ?? undefined);
+    }
+    if (!raw) return DEFAULT_LOCALE;
+    const normalised = raw.toLowerCase();
+    if (SUPPORTED_LOCALES.includes(normalised as (typeof SUPPORTED_LOCALES)[number])) {
+      return normalised;
+    }
+    return DEFAULT_LOCALE;
+  }
 
   constructor(
     @InjectRepository(PaymentLink)
@@ -41,8 +103,20 @@ export class PaymentLinksService {
     private readonly couponsService: CouponsService,
     appLogger: AppLogger,
     private readonly usersService: UsersService,
+    private readonly merchantsService: MerchantsService,
   ) {
     this.logger = appLogger.child({ module: PaymentLinksService.name });
+  }
+
+  /**
+   * Resolves the hosted payment link URL for a merchant, using the merchant's
+   * verified custom domain when available and falling back to the default host.
+   * Unverified domains are never used.
+   */
+  async resolveHostedUrl(link: PaymentLink): Promise<string> {
+    const host = await this.merchantsService.resolveHostedHost(link.merchantId);
+    const identifier = link.slug ?? link.token;
+    return `https://${host}/pay/${identifier}`;
   }
 
   /**
@@ -165,6 +239,7 @@ export class PaymentLinksService {
       successUrl: dto.successUrl ?? null,
       cancelUrl: dto.cancelUrl ?? null,
       maxCompletions: dto.maxCompletions ?? null,
+      locale: this.resolveLinkLocale(dto.locale),
     });
     return this.repo.save(link);
   }
@@ -190,6 +265,7 @@ export class PaymentLinksService {
       customFields: source.customFields,
       successUrl: source.successUrl ?? undefined,
       cancelUrl: source.cancelUrl ?? undefined,
+      locale: source.locale ?? undefined,
       ...overrides,
       slug: overrides.slug,
     };
@@ -371,6 +447,9 @@ export class PaymentLinksService {
     if (dto.expiresAt !== undefined) {
       link.expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
     }
+    if (dto.locale !== undefined) {
+      link.locale = this.resolveLinkLocale(dto.locale);
+    }
 
     // Update required fields
     if (dto.requiredFields !== undefined) {
@@ -400,11 +479,17 @@ export class PaymentLinksService {
   /**
    * Record a view event with IP-based deduplication
    */
-  async recordView(paymentLinkId: string, ip: string | undefined, userAgent?: string): Promise<void> {
+  async recordView(
+    paymentLinkId: string,
+    ip: string | undefined,
+    userAgent?: string,
+    utm?: UtmParams,
+  ): Promise<void> {
     if (!ip) return;
 
     const ipHash = this.hashIp(ip);
     const windowStart = new Date(Date.now() - this.viewDebounceWindowMs);
+    const sanitized = this.sanitizeUtmParams(utm);
 
     // Check for recent view from same IP
     const existingView = await this.eventRepo
@@ -426,6 +511,7 @@ export class PaymentLinksService {
       type: PaymentLinkEventType.VIEW,
       ipHash,
       userAgent: userAgent || null,
+      ...sanitized,
     });
     await this.eventRepo.save(event);
   }
@@ -433,12 +519,19 @@ export class PaymentLinksService {
   /**
    * Record a redeem event
    */
-  async recordRedeem(paymentLinkId: string, ip: string | undefined, userAgent?: string): Promise<void> {
+  async recordRedeem(
+    paymentLinkId: string,
+    ip: string | undefined,
+    userAgent?: string,
+    utm?: UtmParams,
+  ): Promise<void> {
+    const sanitized = this.sanitizeUtmParams(utm);
     const event = this.eventRepo.create({
       paymentLinkId,
       type: PaymentLinkEventType.REDEEM,
       ipHash: ip ? this.hashIp(ip) : 'unknown',
       userAgent: userAgent || null,
+      ...sanitized,
     });
     await this.eventRepo.save(event);
   }
@@ -446,12 +539,18 @@ export class PaymentLinksService {
   /**
    * Record a completion event
    */
-  async recordComplete(paymentLinkId: string, amount: number): Promise<void> {
+  async recordComplete(
+    paymentLinkId: string,
+    amount: number,
+    utm?: UtmParams,
+  ): Promise<void> {
+    const sanitized = this.sanitizeUtmParams(utm);
     const event = this.eventRepo.create({
       paymentLinkId,
       type: PaymentLinkEventType.COMPLETE,
       ipHash: 'system',
       userAgent: null,
+      ...sanitized,
     });
     await this.eventRepo.save(event);
 
@@ -470,6 +569,7 @@ export class PaymentLinksService {
     linkId: string;
     total: { views: number; redemptions: number; completions: number; conversionRate: number; revenue: number };
     buckets: AnalyticsBucketDto[];
+    bySource: SourceBreakdownDto[];
   }> {
     // Verify ownership
     const link = await this.repo.findOneBy({ id });
@@ -517,6 +617,9 @@ export class PaymentLinksService {
     // Build buckets
     const buckets = this.buildBuckets(from, to, interval, eventCounts);
 
+    // Build source breakdown
+    const bySource = await this.buildSourceBreakdown(id, from, to, link);
+
     return {
       linkId: id,
       total: {
@@ -527,7 +630,54 @@ export class PaymentLinksService {
         revenue,
       },
       buckets,
+      bySource,
     };
+  }
+
+  /**
+   * Aggregate views, completions and revenue per UTM source.
+   * Events without UTM data are grouped under `direct`.
+   */
+  private async buildSourceBreakdown(
+    paymentLinkId: string,
+    from: Date,
+    to: Date,
+    link: PaymentLink,
+  ): Promise<SourceBreakdownDto[]> {
+    const rows = await this.eventRepo
+      .createQueryBuilder('event')
+      .select("COALESCE(NULLIF(event.utmSource, ''), 'direct')", 'source')
+      .addSelect('event.type', 'type')
+      .addSelect('COUNT(*)', 'count')
+      .where('event.paymentLinkId = :id', { id: paymentLinkId })
+      .andWhere('event.createdAt >= :from', { from })
+      .andWhere('event.createdAt <= :to', { to })
+      .groupBy("COALESCE(NULLIF(event.utmSource, ''), 'direct')")
+      .addGroupBy('event.type')
+      .getRawMany();
+
+    const bySource = new Map<string, { views: number; completions: number }>();
+    for (const row of rows) {
+      const source = row.source || 'direct';
+      if (!bySource.has(source)) {
+        bySource.set(source, { views: 0, completions: 0 });
+      }
+      const entry = bySource.get(source)!;
+      const count = parseInt(row.count, 10) || 0;
+      if (row.type === PaymentLinkEventType.VIEW) entry.views += count;
+      if (row.type === PaymentLinkEventType.COMPLETE) entry.completions += count;
+    }
+
+    const amountCents = link.amount ? Number(link.amount) * 100 : 0;
+
+    return Array.from(bySource.entries())
+      .map(([source, counts]) => ({
+        source,
+        views: counts.views,
+        completions: counts.completions,
+        revenue: amountCents * counts.completions,
+      }))
+      .sort((a, b) => b.views - a.views || b.completions - a.completions);
   }
 
   /**

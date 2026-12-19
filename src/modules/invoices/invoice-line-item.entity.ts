@@ -1,6 +1,7 @@
 import {
   Column,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
@@ -9,7 +10,11 @@ import { Invoice } from './invoice.entity';
 import { Product } from '../products/product.entity';
 
 @Entity('invoice_line_items')
+@Index('UQ_invoice_late_fee', ['invoiceId'], { unique: true, where: "type = 'late_fee'" })
 export class InvoiceLineItem {
+  @Column({ type: 'varchar', length: 20, default: 'item' })
+  type: 'item' | 'late_fee';
+
   @PrimaryGeneratedColumn('uuid')
   id: string;
 

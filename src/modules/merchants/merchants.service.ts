@@ -1,8 +1,11 @@
 import { MerchantSettings } from './entities/merchant-settings.entity';
 import { UpdateSettingsDto } from './dto/update-settings.dto';
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { promises as dnsPromises } from 'dns';
+import { MerchantDomain } from './entities/merchant-domain.entity';
+import { validateMemoTemplate } from '../stellar/sep7.util';
 import { MerchantGeoRestriction } from './entities/merchant-geo-restriction.entity';
 import { MerchantIpAllowlist } from './entities/merchant-ip-allowlist.entity';
 import { MerchantOnboarding, OnboardingStatus } from '../onboarding/merchant-onboarding.entity';
@@ -33,7 +36,13 @@ export class MerchantsService {
     private readonly auditLogsService: AuditLogsService,
     @InjectRepository(MerchantSettings)
     private readonly settingsRepo: Repository<MerchantSettings>,
+    @InjectRepository(MerchantDomain)
+    private readonly domainRepo: Repository<MerchantDomain>,
   ) {}
+
+  private readonly defaultHostedHost = process.env.DEFAULT_HOSTED_CHECKOUT_HOST || 'pay.stellarpay.io';
+  private readonly domainTxtPrefix = '_stellarpay-verification';
+=======
 
   async getSettings(merchantId: string): Promise<MerchantSettings | null> {
     return this.settingsRepo.findOneBy({ merchantId });
@@ -41,13 +50,100 @@ export class MerchantsService {
 
   async upsertSettings(merchantId: string, dto: UpdateSettingsDto): Promise<MerchantSettings> {
     const settings = await this.getSettings(merchantId) ?? this.settingsRepo.create({ merchantId });
+    if (dto.lateFee !== undefined) settings.lateFee = dto.lateFee;
+    if (dto.invoiceApprovalRequired !== undefined) settings.invoiceApprovalRequired = dto.invoiceApprovalRequired;
+    if (dto.invoiceApprovalThreshold !== undefined) settings.invoiceApprovalThreshold = dto.invoiceApprovalThreshold === null ? null : dto.invoiceApprovalThreshold.toFixed(2);
     if (dto.idleSessionTimeoutMinutes !== undefined) settings.idleSessionTimeoutMinutes = dto.idleSessionTimeoutMinutes;
     if (dto.remindersEnabled !== undefined) settings.remindersEnabled = dto.remindersEnabled;
     if (dto.muxedAccountsEnabled !== undefined) settings.muxedAccountsEnabled = dto.muxedAccountsEnabled;
     if (dto.reminderOffsets !== undefined) settings.reminderOffsets = dto.reminderOffsets;
     if (dto.timezone !== undefined) settings.timezone = dto.timezone;
     if (dto.refundApprovalThresholds !== undefined) settings.refundApprovalThresholds = dto.refundApprovalThresholds;
+    if (dto.memoTemplate !== undefined) {
+      const validation = validateMemoTemplate(dto.memoTemplate);
+      if (!validation.valid) {
+        throw new BadRequestException(validation.error);
+      }
+      settings.memoTemplate = dto.memoTemplate;
+    }
     return this.settingsRepo.save(settings);
+  }
+
+  /**
+   * Registers a custom domain for the merchant and returns the TXT verification record.
+   * A domain can belong to only one merchant.
+   */
+  async registerDomain(merchantId: string, domain: string): Promise<MerchantDomain> {
+    const normalized = domain.trim().toLowerCase();
+    const existing = await this.domainRepo.findOneBy({ domain: normalized });
+    if (existing && existing.merchantId !== merchantId) {
+      throw new ConflictException(`Domain ${normalized} is already registered by another merchant`);
+    }
+    if (existing) {
+      return existing;
+    }
+
+    const verificationToken = `stellarpay-verify-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+    const record = this.domainRepo.create({
+      merchantId,
+      domain: normalized,
+      verificationToken,
+      verified: false,
+    });
+    return this.domainRepo.save(record);
+  }
+
+  /**
+   * Lists all custom domains registered by the merchant.
+   */
+  async listDomains(merchantId: string): Promise<MerchantDomain[]> {
+    return this.domainRepo.find({ where: { merchantId }, order: { createdAt: 'ASC' } });
+  }
+
+  /**
+   * Removes a custom domain owned by the merchant.
+   */
+  async removeDomain(merchantId: string, domainId: string): Promise<void> {
+    const record = await this.domainRepo.findOneBy({ id: domainId, merchantId });
+    if (!record) {
+      throw new BadRequestException('Domain not found');
+    }
+    await this.domainRepo.remove(record);
+  }
+
+  /**
+   * Checks DNS TXT records for all pending domains and marks them verified when the token matches.
+   */
+  async verifyPendingDomains(): Promise<MerchantDomain[]> {
+    const pending = await this.domainRepo.find({ where: { verified: false } });
+    const verified: MerchantDomain[] = [];
+
+    for (const record of pending) {
+      try {
+        const txtRecords = await dnsPromises.resolveTxt(`${this.domainTxtPrefix}.${record.domain}`);
+        const flattened = txtRecords.map((chunks) => chunks.join(''));
+        if (flattened.includes(record.verificationToken)) {
+          record.verified = true;
+          record.verifiedAt = new Date();
+          verified.push(await this.domainRepo.save(record));
+        }
+      } catch {
+        // DNS lookup failed; leave domain unverified for the next run.
+      }
+    }
+
+    return verified;
+  }
+
+  /**
+   * Returns the first verified custom domain host for the merchant, or the default host.
+   */
+  async resolveHostedHost(merchantId: string): Promise<string> {
+    const verified = await this.domainRepo.findOne({
+      where: { merchantId, verified: true },
+      order: { createdAt: 'ASC' },
+    });
+    return verified?.domain ?? this.defaultHostedHost;
   }
 
   async upsertGeoRestrictions(

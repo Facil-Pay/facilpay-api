@@ -1,3 +1,4 @@
+import type { LateFee } from '../../invoices/invoice-terms';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   Entity,
@@ -14,6 +15,24 @@ export class MerchantSettings {
   /** Null disables idle expiration, preserving existing token lifetimes. */
   @Column({ type: 'int', nullable: true })
   idleSessionTimeoutMinutes: number | null = null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  lateFee: LateFee | null = null;
+
+  @Column({ default: false })
+  invoiceApprovalRequired: boolean = false;
+
+  @Column({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  invoiceApprovalThreshold: string | null = null;
+
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  invoicePrefix: string | null = null;
+
+  @Column({ type: 'int', default: 6 })
+  invoiceNumberPadding: number = 6;
+
+  @Column({ type: 'varchar', length: 10, default: 'never' })
+  resetSequence: string = 'never';
 
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -54,6 +73,21 @@ export class MerchantSettings {
   @Column({ default: false })
   @ApiProperty({ default: false, description: 'Require TOTP or passkey enrollment for the entire team' })
   require2fa: boolean = false;
+
+  /**
+   * Optional Stellar memo template, e.g. "INV-{invoiceNumber}".
+   * Supported placeholders: {paymentId}, {invoiceNumber}, {reference}.
+   * Rendered memos must fit within Stellar's 28-byte text memo limit.
+   */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  @ApiPropertyOptional({
+    nullable: true,
+    default: null,
+    description:
+      'Stellar memo template with placeholders {paymentId}, {invoiceNumber}, {reference}. Rendered memo must be <= 28 bytes.',
+    example: 'INV-{invoiceNumber}',
+  })
+  memoTemplate: string | null = null;
 
   @CreateDateColumn()
   createdAt: Date;

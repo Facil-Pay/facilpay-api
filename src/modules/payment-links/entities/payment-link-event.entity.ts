@@ -19,6 +19,7 @@ export enum PaymentLinkEventType {
 @Index('idx_payment_link_events_link_id', ['paymentLinkId'])
 @Index('idx_payment_link_events_created_at', ['createdAt'])
 @Index('idx_payment_link_events_link_created', ['paymentLinkId', 'createdAt'])
+@Index('idx_payment_link_events_link_source', ['paymentLinkId', 'utmSource'])
 export class PaymentLinkEvent {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -41,6 +42,18 @@ export class PaymentLinkEvent {
 
   @Column({ nullable: true })
   userAgent: string | null;
+
+  @Column({ type: 'varchar', length: 128, nullable: true })
+  utmSource: string | null;
+
+  @Column({ type: 'varchar', length: 128, nullable: true })
+  utmMedium: string | null;
+
+  @Column({ type: 'varchar', length: 128, nullable: true })
+  utmCampaign: string | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  ref: string | null;
 
   @CreateDateColumn()
   createdAt: Date;
