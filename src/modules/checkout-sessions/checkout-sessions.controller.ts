@@ -27,6 +27,7 @@ import { CheckoutSessionsService } from './checkout-sessions.service';
 import {
   AddCheckoutLineItemDto,
   ApplyCheckoutCouponDto,
+  CompleteCheckoutSessionDto,
   CreateCheckoutSessionDto,
   UpdateLineItemQuantityDto,
 } from './dto/create-checkout-session.dto';
@@ -47,8 +48,8 @@ export class CheckoutSessionsController {
     summary: 'Create a new checkout session',
     description:
       'Creates a one-time checkout session with line items. Returns a publicId for the payer URL. ' +
-      'Optionally accepts `crossSellProductIds` (active products of the same merchant to suggest at checkout) ' +
-      'and `locale` (hosted checkout language; `auto` uses the buyer Accept-Language header, unsupported locales fall back to English).',
+      'Optionally configure consent collection (e.g. `consentCollection: { termsOfService: "required" }`) ' +
+      'together with a `termsUrl`; when required, completion is rejected with 422 until the payer accepts the terms.',
   })
   @ApiOkResponse({
     description: 'Checkout session created',
@@ -66,6 +67,10 @@ export class CheckoutSessionsController {
         cancelUrl: 'https://example.com/cancel',
         expiresAt: '2026-01-26T12:00:00.000Z',
         status: 'OPEN',
+        consentCollection: { termsOfService: 'required' },
+        termsUrl: 'https://example.com/terms',
+        termsAcceptedAt: null,
+        termsAcceptedIp: null,
         createdAt: '2026-01-26T10:30:00.000Z',
       },
     },
@@ -144,7 +149,9 @@ export class CheckoutSessionsPublicController {
   @Get(':publicId/public')
   @ApiOperation({
     summary: 'Get public checkout session',
-    description: 'Returns public checkout session info for payers. No authentication required.',
+    description:
+      'Returns public checkout session info for payers. No authentication required. ' +
+      'Includes consent configuration (`consentCollection`, `termsUrl`) and recorded consent data when present.',
   })
   @ApiOkResponse({
     description: 'Public checkout session details',
@@ -185,6 +192,10 @@ export class CheckoutSessionsPublicController {
         isExpired: false,
         successUrl: 'https://example.com/success',
         cancelUrl: 'https://example.com/cancel',
+        consentCollection: { termsOfService: 'required' },
+        termsUrl: 'https://example.com/terms',
+        termsAcceptedAt: null,
+        termsAcceptedIp: null,
       },
     },
   })
@@ -212,6 +223,10 @@ export class CheckoutSessionsPublicController {
       isExpired,
       successUrl: session.successUrl,
       cancelUrl: session.cancelUrl,
+      consentCollection: session.consentCollection ?? null,
+      termsUrl: session.termsUrl ?? null,
+      termsAcceptedAt: session.termsAcceptedAt ?? null,
+      termsAcceptedIp: session.termsAcceptedIp ?? null,
     };
   }
 
@@ -250,45 +265,35 @@ export class CheckoutSessionsPublicController {
     return this.formatAmounts(session);
   }
 
-  @Post(':publicId/line-items')
+  @Post(':publicId/complete')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Add a line item to a checkout session',
+    summary: 'Complete a checkout session',
     description:
-      'Adds a product (typically one of the cross-sell suggestions) to an open checkout session and recomputes totals and coupon discounts. No authentication required.',
+      'Completes an OPEN checkout session. When the session requires terms-of-service consent, ' +
+      'the payer must accept the terms; the consent timestamp and IP are stored on the session. ' +
+      'No authentication required.',
   })
-  @ApiOkResponse({ description: 'Line item added; returns recomputed amounts.' })
-  @ApiBadRequestResponse({ description: 'Session is not open or invalid line item' })
-  @ApiNotFoundResponse({ description: 'Session or product not found' })
+  @ApiOkResponse({ description: 'Checkout session completed' })
+  @ApiBadRequestResponse({ description: 'Session is not open' })
+  @ApiNotFoundResponse({ description: 'Session not found' })
   @ApiGoneResponse({ description: 'Session has expired' })
-  @ApiUnprocessableEntityResponse({ description: 'Product is not available for this session' })
-  async addLineItem(
-    @Param('publicId') publicId: string,
-    @Body() dto: AddCheckoutLineItemDto,
-  ): Promise<object> {
-    const session = await this.service.addLineItem(publicId, dto);
-    return this.formatAmounts(session);
-  }
-
-  @Patch(':publicId/line-items/:itemId')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Adjust the quantity of a checkout line item',
-    description:
-      'Updates the quantity of an existing line item when quantity adjustment is enabled for it, respecting min/max bounds and inventory limits, and recomputes totals, tax and discounts. No authentication required.',
+  @ApiUnprocessableEntityResponse({
+    description: 'Required terms-of-service consent was not given',
   })
-  @ApiOkResponse({ description: 'Quantity updated; returns recomputed amounts.' })
-  @ApiBadRequestResponse({ description: 'Session is not open or quantity adjustment is disabled' })
-  @ApiNotFoundResponse({ description: 'Session or line item not found' })
-  @ApiGoneResponse({ description: 'Session has expired' })
-  @ApiUnprocessableEntityResponse({ description: 'Quantity is outside the allowed range or exceeds inventory' })
-  async updateLineItemQuantity(
+  async complete(
     @Param('publicId') publicId: string,
-    @Param('itemId', ParseUUIDPipe) itemId: string,
-    @Body() dto: UpdateLineItemQuantityDto,
+    @Body() dto: CompleteCheckoutSessionDto,
   ): Promise<object> {
-    const session = await this.service.updateLineItemQuantity(publicId, itemId, dto.quantity);
-    return this.formatAmounts(session);
+    const session = await this.service.complete(publicId, dto);
+    return {
+      status: session.status,
+      ...this.formatAmounts(session),
+      consentCollection: session.consentCollection ?? null,
+      termsUrl: session.termsUrl ?? null,
+      termsAcceptedAt: session.termsAcceptedAt ?? null,
+      termsAcceptedIp: session.termsAcceptedIp ?? null,
+    };
   }
 
   private formatAmounts(session: CheckoutSession) {

@@ -9,6 +9,10 @@ import { ConfigService } from '@nestjs/config';
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { Payment, PaymentStatus } from './payment.entity';
 import { PaymentVerificationLog } from './entities/payment-verification-log.entity';
+import {
+  PaymentAttempt,
+  PaymentAttemptOutcome,
+} from './entities/payment-attempt.entity';
 import { StellarHorizonClientService } from '../stellar/stellar-horizon-client.service';
 import { AppLogger } from '../logger/logger.service';
 import { Logger } from 'pino';
@@ -51,6 +55,8 @@ export class PaymentVerificationService {
     private readonly paymentRepo: Repository<Payment>,
     @InjectRepository(PaymentVerificationLog)
     private readonly logRepo: Repository<PaymentVerificationLog>,
+    @InjectRepository(PaymentAttempt)
+    private readonly attemptRepo: Repository<PaymentAttempt>,
     private readonly horizonClient: StellarHorizonClientService,
     private readonly configService: ConfigService,
     appLogger: AppLogger,
@@ -191,6 +197,9 @@ export class PaymentVerificationService {
       'Transaction verification completed',
     );
 
+    // Record the attempt (matched or rejected), deduplicated by (paymentId, txHash)
+    await this.recordAttempt(paymentId, txHash, onChain, matched, mismatches);
+
     // Persist audit log — fire-and-forget so a DB error never blocks the response
     this.logRepo
       .save(
@@ -214,6 +223,50 @@ export class PaymentVerificationService {
       transactionHash: txHash,
       onChain,
     };
+  }
+
+  /**
+   * Persists a PaymentAttempt for the verification result, storing each
+   * (paymentId, txHash) pair only once. A DB failure is logged but never
+   * blocks the verification response.
+   */
+  private async recordAttempt(
+    paymentId: string,
+    txHash: string,
+    onChain: TransactionVerificationResult['onChain'],
+    matched: boolean,
+    mismatches: VerificationMismatch[],
+  ): Promise<void> {
+    try {
+      const existing = await this.attemptRepo.findOneBy({ paymentId, txHash });
+      if (existing) {
+        return;
+      }
+
+      const reason = matched
+        ? null
+        : mismatches
+            .map((m) => `${m.field}: expected ${m.expected}, got ${m.actual ?? 'null'}`)
+            .join('; ');
+
+      await this.attemptRepo.save(
+        this.attemptRepo.create({
+          paymentId,
+          txHash,
+          asset: onChain.assetCode,
+          amount: onChain.amount,
+          outcome: matched
+            ? PaymentAttemptOutcome.MATCHED
+            : PaymentAttemptOutcome.REJECTED,
+          reason,
+        }),
+      );
+    } catch (err) {
+      this.logger.error(
+        { err, paymentId, txHash },
+        'Failed to record payment attempt',
+      );
+    }
   }
 
   // ── comparison helpers ─────────────────────────────────────────────────────

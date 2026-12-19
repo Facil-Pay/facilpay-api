@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   DataSource,
   EntityManager,
+  In,
   LessThan,
   LessThanOrEqual,
   Repository,
@@ -18,6 +19,7 @@ import {
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { Payment, PaymentStatus } from './payment.entity';
+import { PaymentAttempt } from './payment-attempt.entity';
 import { PaymentNote } from './payment-note.entity';
 import { Invoice, InvoiceStatus } from '../invoices/invoice.entity';
 import { Coupon } from '../coupons/coupon.entity';
@@ -34,6 +36,8 @@ import { MerchantFeeConfig } from './merchant-fee-config.entity';
 import { UpsertMerchantFeeConfigDto } from './dto/upsert-merchant-fee-config.dto';
 import { PaymentFeeReportDto } from './dto/payment-fee-report.dto';
 import { CreatePaymentDto } from './dto/create-payment.dto';
+import { ExtendPaymentDto } from './dto/extend-payment.dto';
+import { AuditLog } from '../audit-logs/audit-log.entity';
 import { RefundPaymentDto } from './dto/refund-payment.dto';
 import { PaymentWebhookDto } from './dto/payment-webhook.dto';
 import { GetPaymentsDto, PaymentSortBy } from './dto/get-payments.dto';
@@ -1018,6 +1022,54 @@ export class PaymentsService {
     return payment;
   }
 
+  async lookup(
+    ids: string[],
+    merchantId: string,
+  ): Promise<{ payments: Payment[]; missing: string[] }> {
+    const uniqueIds = [...new Set(ids ?? [])];
+    if (!merchantId) {
+      return { payments: [], missing: uniqueIds };
+    }
+    if (uniqueIds.length > 100) {
+      throw new BadRequestException(
+        'A maximum of 100 ids can be looked up at once',
+      );
+    }
+
+    const found = uniqueIds.length
+      ? await this.paymentRepository.find({
+          where: { id: In(uniqueIds), merchantId },
+        })
+      : [];
+    const foundIds = new Set(found.map((payment) => payment.id));
+    const missing = uniqueIds.filter((id) => !foundIds.has(id));
+
+    return { payments: found, missing };
+  }
+
+  // Aliases for compatibility with alternate naming conventions.
+  async lookupPayments(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async lookupByIds(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async findByIds(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async findMany(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async findManyByIds(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async getMany(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+  async getManyByIds(ids: string[], merchantId: string) {
+    return this.lookup(ids, merchantId);
+  }
+
   async update(
     id: string,
     dto: UpdatePaymentDto,
@@ -1154,6 +1206,26 @@ export class PaymentsService {
     return await this.refundRepository.find({
       where: { paymentId },
       order: { createdAt: 'DESC' },
+    });
+  }
+
+  /**
+   * Returns every on-chain transaction attempt (matched or rejected) recorded
+   * for a payment, ordered chronologically.
+   */
+  async getPaymentAttempts(
+    paymentId: string,
+    merchantId?: string,
+  ): Promise<PaymentAttempt[]> {
+    if (merchantId) {
+      await this.findPaymentForMerchant(paymentId, merchantId);
+    } else {
+      await this.findOne(paymentId);
+    }
+
+    return this.dataSource.getRepository(PaymentAttempt).find({
+      where: { paymentId },
+      order: { createdAt: 'ASC' },
     });
   }
 
@@ -1371,6 +1443,25 @@ export class PaymentsService {
           status: refund.status,
           stellarTransactionHash: refund.stellarTransactionHash,
           claimableBalanceId: refund.claimableBalanceId,
+        },
+      });
+    }
+
+    const attempts = await this.dataSource.getRepository(PaymentAttempt).find({
+      where: { paymentId },
+      order: { createdAt: 'ASC' },
+    });
+    for (const attempt of attempts) {
+      events.push({
+        type: 'payment.attempt_recorded',
+        timestamp: attempt.createdAt,
+        data: {
+          attemptId: attempt.id,
+          txHash: attempt.txHash,
+          asset: attempt.asset,
+          amount: attempt.amount,
+          outcome: attempt.outcome,
+          reason: attempt.reason,
         },
       });
     }
@@ -1868,6 +1959,134 @@ export class PaymentsService {
     }
 
     return updatedPayment;
+  }
+
+  /**
+   * Extend a pending payment's expiry.
+   * Only PENDING, not-yet-expired payments can be extended. A configurable
+   * maximum total lifetime caps repeated extensions.
+   */
+  async extend(
+    id: string,
+    extendBySecondsOrDto: number | ExtendPaymentDto,
+  ): Promise<Payment> {
+    const extendBySeconds =
+      typeof extendBySecondsOrDto === 'number'
+        ? extendBySecondsOrDto
+        : Number(extendBySecondsOrDto?.extendBySeconds);
+
+    if (!extendBySeconds || extendBySeconds <= 0) {
+      throw new BadRequestException('extendBySeconds must be a positive number');
+    }
+
+    const maxTotalLifetimeSeconds = this.getMaxTotalLifetimeSeconds();
+
+    let previousExpiresAt: Date | null = null;
+    const updatedPayment = await this.dataSource.transaction(async (manager) => {
+      const payment = await manager.findOne(Payment, {
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!payment) {
+        throw new NotFoundException(`Payment with ID ${id} not found`);
+      }
+
+      if (payment.status !== PaymentStatus.PENDING) {
+        throw new ConflictException(
+          `Cannot extend payment with status ${payment.status}. Only PENDING payments can be extended.`,
+        );
+      }
+
+      const now = new Date();
+      if (payment.expiresAt && payment.expiresAt <= now) {
+        throw new ConflictException(
+          `Cannot extend an expired payment.`,
+        );
+      }
+
+      const currentExpiry = payment.expiresAt
+        ? payment.expiresAt.getTime()
+        : now.getTime();
+      const candidateExpiry = currentExpiry + extendBySeconds * 1000;
+
+      let maxExpiry: number | null = null;
+      if (maxTotalLifetimeSeconds > 0) {
+        maxExpiry =
+          (payment.createdAt ? payment.createdAt.getTime() : now.getTime()) +
+          maxTotalLifetimeSeconds * 1000;
+      }
+
+      let newExpiryMs = candidateExpiry;
+      if (maxExpiry !== null && newExpiryMs > maxExpiry) {
+        newExpiryMs = maxExpiry;
+      }
+
+      if (newExpiryMs <= currentExpiry) {
+        throw new ConflictException(
+          `Payment ${id} has reached the maximum total lifetime.`,
+        );
+      }
+
+      previousExpiresAt = payment.expiresAt;
+      const before = { expiresAt: payment.expiresAt };
+      payment.expiresAt = new Date(newExpiryMs);
+      const saved = await manager.save(payment);
+
+      const after = { expiresAt: saved.expiresAt };
+      const auditLog = manager.create(AuditLog, {
+        actorId: null,
+        actorType: 'system',
+        action: 'payment.updated',
+        resourceType: 'payment',
+        resourceId: id,
+        ipAddress: null,
+        userAgent: null,
+        metadata: { before, after, changedFields: ['expiresAt'] },
+      });
+      await manager.save(auditLog);
+
+      return saved;
+    });
+
+    this.logger.info(
+      { paymentId: id, expiresAt: updatedPayment.expiresAt },
+      'Payment expiry extended successfully',
+    );
+
+    this.paymentSseService.emit(updatedPayment);
+
+    if (updatedPayment.merchantId) {
+      await this.webhooksService
+        .dispatchEventToMerchant(updatedPayment.merchantId, 'payment.updated', {
+          paymentId: updatedPayment.id,
+          before: { expiresAt: previousExpiresAt },
+          after: { expiresAt: updatedPayment.expiresAt },
+          changedFields: ['expiresAt'],
+        })
+        .catch((e) =>
+          this.logger.error('Failed to dispatch payment.updated webhook', e),
+        );
+    }
+
+    return updatedPayment;
+  }
+
+  private getMaxTotalLifetimeSeconds(): number {
+    const candidateKeys = [
+      'PAYMENT_MAX_TOTAL_LIFETIME_SECONDS',
+      'PAYMENT_MAX_LIFETIME_SECONDS',
+      'PAYMENT_MAX_PAYMENT_LIFETIME_SECONDS',
+      'PAYMENT_MAX_EXPIRY_SECONDS',
+      'PAYMENT_MAX_EXPIRY_TOTAL_SECONDS',
+    ];
+    for (const key of candidateKeys) {
+      const raw = this.configService.get<any>(key);
+      if (raw !== undefined && raw !== null && raw !== '') {
+        const n = Number(raw);
+        if (!Number.isNaN(n)) return n;
+      }
+    }
+    return 7200;
   }
 
   private getDefaultExpirySeconds(): number {

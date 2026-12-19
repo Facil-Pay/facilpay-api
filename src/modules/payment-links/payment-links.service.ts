@@ -27,6 +27,7 @@ import { PaginatedResult } from '../../common/interfaces/paginated-result.interf
 import { AppLogger } from '../logger/logger.service';
 import type { Logger } from 'pino';
 import { UsersService } from '../users/users.service';
+import { MerchantsService } from '../merchants/merchants.service';
 
 export interface UtmParams {
   utmSource?: string | null;
@@ -102,8 +103,20 @@ export class PaymentLinksService {
     private readonly couponsService: CouponsService,
     appLogger: AppLogger,
     private readonly usersService: UsersService,
+    private readonly merchantsService: MerchantsService,
   ) {
     this.logger = appLogger.child({ module: PaymentLinksService.name });
+  }
+
+  /**
+   * Resolves the hosted payment link URL for a merchant, using the merchant's
+   * verified custom domain when available and falling back to the default host.
+   * Unverified domains are never used.
+   */
+  async resolveHostedUrl(link: PaymentLink): Promise<string> {
+    const host = await this.merchantsService.resolveHostedHost(link.merchantId);
+    const identifier = link.slug ?? link.token;
+    return `https://${host}/pay/${identifier}`;
   }
 
   /**

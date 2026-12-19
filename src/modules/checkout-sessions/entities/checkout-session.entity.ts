@@ -28,6 +28,10 @@ export type LineItem = {
   adjustableQuantity?: AdjustableQuantity;
 };
 
+export type ConsentCollection = {
+  termsOfService?: 'required' | 'none';
+};
+
 @Entity('checkout_sessions')
 @Index('idx_checkout_sessions_merchant_id', ['merchantId'])
 @Index('idx_checkout_sessions_public_id', ['publicId'], { unique: true })
@@ -98,6 +102,22 @@ export class CheckoutSession {
 
   @Column({ nullable: true })
   paymentId: string | null;
+
+  /** Consent collection configuration for this session. */
+  @Column('jsonb', { nullable: true })
+  consentCollection: ConsentCollection | null;
+
+  /** URL of the merchant's terms of service. */
+  @Column({ type: 'varchar', length: 2048, nullable: true })
+  termsUrl: string | null;
+
+  /** Timestamp when the buyer accepted the terms of service. */
+  @Column({ type: 'timestamp', nullable: true })
+  consentGivenAt: Date | null;
+
+  /** IP address from which consent was given. */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  consentIp: string | null;
 
   @CreateDateColumn()
   createdAt: Date;

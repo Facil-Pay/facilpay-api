@@ -204,8 +204,10 @@ export class CheckoutSessionsService {
       cancelUrl: dto.cancelUrl,
       expiresAt,
       status: CheckoutSessionStatus.OPEN,
-      crossSellProductIds,
-      locale,
+      consentCollection: dto.consentCollection ?? null,
+      termsUrl: dto.termsUrl ?? null,
+      consentGivenAt: null,
+      consentIp: null,
     });
 
     if (dto.couponCode) {
@@ -406,6 +408,24 @@ export class CheckoutSessionsService {
   }
 
   /**
+   * Build the hosted checkout URL for a session, using the merchant's verified
+   * custom domain when available and falling back to the default host.
+   */
+  async getHostedUrl(publicId: string): Promise<string> {
+    const session = await this.findByPublicId(publicId);
+    const host = await this.resolveHostedHost(session.merchantId);
+    return `${host}/checkout/${session.publicId}`;
+  }
+
+  private async resolveHostedHost(merchantId: string): Promise<string> {
+    const customHost = await this.merchantsService.resolveHostedHost(merchantId);
+    if (customHost) {
+      return customHost.startsWith('http') ? customHost : `https://${customHost}`;
+    }
+    return this.baseUrl;
+  }
+
+  /**
    * Apply a coupon to an open session from the payer-facing page.
    * Redemption is only counted when the session completes.
    */
@@ -463,11 +483,24 @@ export class CheckoutSessionsService {
     publicId: string,
     payerEmail: string,
     metadata?: Record<string, string>,
+    consent?: { given?: boolean; ip?: string },
   ): Promise<{ session: CheckoutSession; payment: Payment }> {
     const { session, branding } = await this.getPublicSession(publicId);
 
     if (session.status !== CheckoutSessionStatus.OPEN) {
       throw new BadRequestException(`Session is not open (status: ${session.status})`);
+    }
+
+    const requiresConsent = session.consentCollection?.termsOfService === 'required';
+    if (requiresConsent && !consent?.given) {
+      throw new UnprocessableEntityException(
+        'Terms of service consent is required to complete this checkout session',
+      );
+    }
+
+    if (requiresConsent && consent?.given) {
+      session.consentGivenAt = new Date();
+      session.consentIp = consent.ip ?? null;
     }
 
     // Count the coupon redemption first: it re-checks validity atomically, so
