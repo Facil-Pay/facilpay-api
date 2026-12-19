@@ -910,6 +910,53 @@ export class PaymentsController {
     return this.paymentsService.cancel(id);
   }
 
+  @Get(':id/attempts')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('bearer')
+  @ApiOperation({
+    summary: 'List payment attempts',
+    description:
+      'Returns every on-chain transaction attempt linked to the payment, including both matched and rejected transactions. ' +
+      'Duplicate transaction hashes are stored and returned only once.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Payment UUID',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  @ApiOkResponse({
+    description: 'Payment transaction attempts.',
+    schema: {
+      example: [
+        {
+          id: '789e0123-e89b-12d3-a456-426614174000',
+          paymentId: '123e4567-e89b-12d3-a456-426614174000',
+          txHash: 'a1b2c3d4e5f6...',
+          asset: 'USDC',
+          amount: '100.0000000',
+          outcome: 'matched',
+          reason: null,
+          createdAt: '2026-01-26T10:05:00.000Z',
+        },
+        {
+          id: '890e1234-e89b-12d3-a456-426614174000',
+          paymentId: '123e4567-e89b-12d3-a456-426614174000',
+          txHash: 'f6e5d4c3b2a1...',
+          asset: 'XLM',
+          amount: '50.0000000',
+          outcome: 'rejected',
+          reason: 'Asset mismatch: expected USDC, received XLM',
+          createdAt: '2026-01-26T10:06:00.000Z',
+        },
+      ],
+    },
+  })
+  @ApiNotFoundResponse({ description: 'Payment not found.' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid bearer token.' })
+  async getAttempts(@Param('id') id: string) {
+    return this.paymentVerificationService.getAttempts(id);
+  }
+
   @Post(':id/extend')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

@@ -26,6 +26,7 @@ import {
 import { CheckoutSessionsService } from './checkout-sessions.service';
 import {
   ApplyCheckoutCouponDto,
+  CompleteCheckoutSessionDto,
   CreateCheckoutSessionDto,
 } from './dto/create-checkout-session.dto';
 import { CheckoutSession } from './entities/checkout-session.entity';
@@ -43,7 +44,10 @@ export class CheckoutSessionsController {
   @ApiBearerAuth('bearer')
   @ApiOperation({
     summary: 'Create a new checkout session',
-    description: 'Creates a one-time checkout session with line items. Returns a publicId for the payer URL.',
+    description:
+      'Creates a one-time checkout session with line items. Returns a publicId for the payer URL. ' +
+      'Optionally configure consent collection (e.g. `consentCollection: { termsOfService: "required" }`) ' +
+      'together with a `termsUrl`; when required, completion is rejected with 422 until the payer accepts the terms.',
   })
   @ApiOkResponse({
     description: 'Checkout session created',
@@ -59,6 +63,10 @@ export class CheckoutSessionsController {
         cancelUrl: 'https://example.com/cancel',
         expiresAt: '2026-01-26T12:00:00.000Z',
         status: 'OPEN',
+        consentCollection: { termsOfService: 'required' },
+        termsUrl: 'https://example.com/terms',
+        termsAcceptedAt: null,
+        termsAcceptedIp: null,
         createdAt: '2026-01-26T10:30:00.000Z',
       },
     },
@@ -137,7 +145,9 @@ export class CheckoutSessionsPublicController {
   @Get(':publicId/public')
   @ApiOperation({
     summary: 'Get public checkout session',
-    description: 'Returns public checkout session info for payers. No authentication required.',
+    description:
+      'Returns public checkout session info for payers. No authentication required. ' +
+      'Includes consent configuration (`consentCollection`, `termsUrl`) and recorded consent data when present.',
   })
   @ApiOkResponse({
     description: 'Public checkout session details',
@@ -155,6 +165,10 @@ export class CheckoutSessionsPublicController {
         isExpired: false,
         successUrl: 'https://example.com/success',
         cancelUrl: 'https://example.com/cancel',
+        consentCollection: { termsOfService: 'required' },
+        termsUrl: 'https://example.com/terms',
+        termsAcceptedAt: null,
+        termsAcceptedIp: null,
       },
     },
   })
@@ -178,6 +192,10 @@ export class CheckoutSessionsPublicController {
       isExpired,
       successUrl: session.successUrl,
       cancelUrl: session.cancelUrl,
+      consentCollection: session.consentCollection ?? null,
+      termsUrl: session.termsUrl ?? null,
+      termsAcceptedAt: session.termsAcceptedAt ?? null,
+      termsAcceptedIp: session.termsAcceptedIp ?? null,
     };
   }
 
@@ -214,6 +232,37 @@ export class CheckoutSessionsPublicController {
   async removeCoupon(@Param('publicId') publicId: string): Promise<object> {
     const session = await this.service.removeCoupon(publicId);
     return this.formatAmounts(session);
+  }
+
+  @Post(':publicId/complete')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Complete a checkout session',
+    description:
+      'Completes an OPEN checkout session. When the session requires terms-of-service consent, ' +
+      'the payer must accept the terms; the consent timestamp and IP are stored on the session. ' +
+      'No authentication required.',
+  })
+  @ApiOkResponse({ description: 'Checkout session completed' })
+  @ApiBadRequestResponse({ description: 'Session is not open' })
+  @ApiNotFoundResponse({ description: 'Session not found' })
+  @ApiGoneResponse({ description: 'Session has expired' })
+  @ApiUnprocessableEntityResponse({
+    description: 'Required terms-of-service consent was not given',
+  })
+  async complete(
+    @Param('publicId') publicId: string,
+    @Body() dto: CompleteCheckoutSessionDto,
+  ): Promise<object> {
+    const session = await this.service.complete(publicId, dto);
+    return {
+      status: session.status,
+      ...this.formatAmounts(session),
+      consentCollection: session.consentCollection ?? null,
+      termsUrl: session.termsUrl ?? null,
+      termsAcceptedAt: session.termsAcceptedAt ?? null,
+      termsAcceptedIp: session.termsAcceptedIp ?? null,
+    };
   }
 
   private formatAmounts(session: CheckoutSession) {

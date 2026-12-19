@@ -9,6 +9,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { Payment, PaymentStatus } from '../payments/payment.entity';
+import {
+  PaymentAttempt,
+  PaymentAttemptOutcome,
+} from '../payments/payment-attempt.entity';
 import { StellarHorizonClientService } from './stellar-horizon-client.service';
 import { UnmatchedTransactionsService } from '../unmatched-transactions/unmatched-transactions.service';
 
@@ -31,6 +35,8 @@ export class StellarHorizonStreamService implements OnModuleInit, OnModuleDestro
     private readonly configService: ConfigService,
     @InjectRepository(Payment)
     private readonly paymentRepository: Repository<Payment>,
+    @InjectRepository(PaymentAttempt)
+    private readonly paymentAttemptRepository: Repository<PaymentAttempt>,
     private readonly horizonClientService: StellarHorizonClientService,
     private readonly unmatchedTransactionsService: UnmatchedTransactionsService,
   ) {
@@ -140,6 +146,13 @@ export class StellarHorizonStreamService implements OnModuleInit, OnModuleDestro
     const amountNum = parseFloat(amount);
     if (isNaN(amountNum)) return;
 
+    const txHash: string = record.transaction_hash ?? record.id;
+    const asset: string = record.asset_code
+      ? record.asset_issuer
+        ? `${record.asset_code}:${record.asset_issuer}`
+        : record.asset_code
+      : 'XLM';
+
     // Muxed accounts are matched first: the embedded uint64 ID identifies the
     // payment without requiring the payer to include a memo.
     const muxedId =
@@ -162,12 +175,25 @@ export class StellarHorizonStreamService implements OnModuleInit, OnModuleDestro
             },
             'Muxed account matched but amount underpaid — transaction not auto-confirmed',
           );
+          await this.recordAttempt({
+            paymentId: muxedPayment.id,
+            txHash,
+            asset,
+            amount,
+            outcome: PaymentAttemptOutcome.REJECTED,
+            reason: 'underpaid',
+          });
           return;
         }
-        await this.confirmPayment(
-          muxedPayment,
-          record.transaction_hash ?? record.id,
-        );
+        await this.recordAttempt({
+          paymentId: muxedPayment.id,
+          txHash,
+          asset,
+          amount,
+          outcome: PaymentAttemptOutcome.MATCHED,
+          reason: null,
+        });
+        await this.confirmPayment(muxedPayment, txHash);
         return;
       }
       this.logger.warn(
@@ -180,8 +206,29 @@ export class StellarHorizonStreamService implements OnModuleInit, OnModuleDestro
     const payment = await this.findMatch(amountNum, memo);
 
     if (payment) {
-      await this.confirmPayment(payment, record.transaction_hash ?? record.id);
+      await this.recordAttempt({
+        paymentId: payment.id,
+        txHash,
+        asset,
+        amount,
+        outcome: PaymentAttemptOutcome.MATCHED,
+        reason: null,
+      });
+      await this.confirmPayment(payment, txHash);
     } else {
+      // If a pending payment exists for this memo but was rejected (e.g.
+      // underpaid), record the rejected attempt against that payment.
+      const rejectedPayment = await this.findRejectedCandidate(amountNum, memo);
+      if (rejectedPayment) {
+        await this.recordAttempt({
+          paymentId: rejectedPayment.id,
+          txHash,
+          asset,
+          amount,
+          outcome: PaymentAttemptOutcome.REJECTED,
+          reason: 'underpaid',
+        });
+      }
       this.logger.warn(
         {
           amount,
@@ -228,6 +275,63 @@ export class StellarHorizonStreamService implements OnModuleInit, OnModuleDestro
 
   private isUnderpaid(payment: Payment, received: number): boolean {
     return received < Number(payment.amount) - 0.001;
+  }
+
+  private async findRejectedCandidate(
+    amountNum: number,
+    memo: string | null,
+  ): Promise<Payment | null> {
+    if (!memo) return null;
+
+    const payment = await this.paymentRepository.findOne({
+      where: {
+        status: PaymentStatus.PENDING,
+        externalReference: memo,
+      },
+    });
+
+    if (!payment) return null;
+
+    if (this.isUnderpaid(payment, amountNum)) {
+      return payment;
+    }
+
+    return null;
+  }
+
+  private async recordAttempt(params: {
+    paymentId: string;
+    txHash: string;
+    asset: string;
+    amount: string;
+    outcome: PaymentAttemptOutcome;
+    reason: string | null;
+  }): Promise<void> {
+    try {
+      await this.paymentAttemptRepository
+        .createQueryBuilder()
+        .insert()
+        .into(PaymentAttempt)
+        .values({
+          paymentId: params.paymentId,
+          txHash: params.txHash,
+          asset: params.asset,
+          amount: params.amount,
+          outcome: params.outcome,
+          reason: params.reason,
+        })
+        .orIgnore()
+        .execute();
+    } catch (error) {
+      this.logger.error(
+        {
+          err: error instanceof Error ? error : new Error(String(error)),
+          paymentId: params.paymentId,
+          txHash: params.txHash,
+        },
+        'Failed to record payment attempt from Horizon stream',
+      );
+    }
   }
 
   private async findMatch(

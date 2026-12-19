@@ -393,6 +393,43 @@ and `depositAddress`/`muxedId` stay `null`. When the flag is on but
 `STELLAR_MERCHANT_ACCOUNT_ID` is missing or invalid, no address is generated and
 the payment keeps the legacy memo flow.
 
+### Configurable memo templates
+
+Merchants whose accounting tools read on-chain memos can define a memo template
+in the same settings endpoint:
+
+```
+PATCH /v1/merchants/me/settings
+```
+
+```json
+{
+  "memoTemplate": "INV-{invoiceNumber}"
+}
+```
+
+Supported placeholders:
+
+| Placeholder        | Replaced with                                  |
+| ------------------ | ---------------------------------------------- |
+| `{paymentId}`      | The payment UUID                               |
+| `{invoiceNumber}`  | The payment's invoice number (empty if unset)  |
+| `{reference}`      | The payment's external reference (empty if unset) |
+
+Stellar text memos are limited to **28 bytes**, so a template is rejected with a
+`400` error when the rendered memo could exceed that limit. Because placeholder
+values vary in length, validation renders the template with the longest
+possible value for each placeholder (a full UUID for `{paymentId}` and a
+28-byte value for `{invoiceNumber}`/`{reference}`) and rejects any template
+whose worst-case rendering is longer than 28 bytes. Send `null` or an empty
+string to clear the template and fall back to the default memo.
+
+When a template is set, the rendered memo is used for the payment's SEP-7 URI
+and QR code. Existing payments are never modified — only payments created after
+the template is saved use it. Muxed-address payments keep working: the muxed
+`depositAddress` is still generated and matching by `muxedId` takes precedence
+over the memo, so a template does not break muxed matching.
+
 ### Payment responses
 
 ```json
@@ -426,7 +463,84 @@ memo matching.
 ### SEP-7 URIs and QR codes
 
 `GET /v1/payments/:id/qr` (both `data=sep7` and `data=payment`) targets the
-muxed `depositAddress` and omits the memo when one exists.
+muxed `depositAddress` and omits the memo when one exists. For non-muxed
+payments the memo is rendered from the merchant's `memoTemplate` when one is
+configured.
+
+---
+
+## Payment Attempts
+
+When a payer sends several partial or wrong-asset transactions for the same
+payment, every on-chain transaction that is matched to the payment is recorded
+as a payment attempt so support can see them all in one place.
+
+Attempts are recorded by `StellarHorizonStreamService` (as transactions are
+streamed from Horizon) and by `PaymentVerificationService` (when a payment is
+verified). Duplicate transaction hashes are stored only once.
+
+Each attempt records:
+
+| Field     | Type     | Description                                                       |
+| --------- | -------- | ----------------------------------------------------------------- |
+| `txHash`  | `string` | The Stellar transaction hash (unique per payment)                 |
+| `asset`   | `string` | The asset code of the transaction (e.g. `USDC`, `XLM`)            |
+| `amount`  | `string` | The amount sent, as a string to preserve precision                |
+| `outcome` | `string` | `matched` or `rejected`                                           |
+| `reason`  | `string` | Why the attempt was rejected (e.g. `underpaid`, `wrong_asset`); `null` when matched |
+
+Attempts are also included in the payment timeline.
+
+### List Payment Attempts
+
+```
+GET /v1/payments/:id/attempts
+```
+
+Returns every matched and rejected transaction recorded for the payment,
+newest first.
+
+**Path Parameters**
+
+| Parameter | Type     | Description              |
+| --------- | -------- | ------------------------ |
+| `id`      | `string` | Payment UUID             |
+
+**Response — `200 OK`**
+
+```json
+[
+  {
+    "id": "123e4567-e89b-12d3-a456-426614174000",
+    "paymentId": "123e4567-e89b-12d3-a456-426614174000",
+    "txHash": "a1b2c3d4...",
+    "asset": "USDC",
+    "amount": "40.0000000",
+    "outcome": "rejected",
+    "reason": "underpaid",
+    "createdAt": "2026-01-26T10:00:00.000Z"
+  },
+  {
+    "id": "223e4567-e89b-12d3-a456-426614174000",
+    "paymentId": "123e4567-e89b-12d3-a456-426614174000",
+    "txHash": "e5f6a7b8...",
+    "asset": "USDC",
+    "amount": "100.5000000",
+    "outcome": "matched",
+    "reason": null,
+    "createdAt": "2026-01-26T10:05:00.000Z"
+  }
+]
+```
+
+**Error Responses**
+
+| Status | Condition                        |
+| ------ | -------------------------------- |
+| `401`  | Missing or invalid JWT           |
+| `404`  | Payment not found                |
+
+---
 
 ### Database
 
@@ -438,3 +552,11 @@ npm run migrate:revert
 Migration `AddMuxedAccountDepositAddresses1792800000000` adds
 `payments.depositAddress`, `payments.muxedId` (both indexed) and
 `merchant_settings.muxedAccountsEnabled`; the revert drops them.
+
+Migration `AddMerchantMemoTemplate1792900000000` adds
+`merchant_settings.memoTemplate`; the revert drops it.
+
+Migration `AddPaymentAttempts1793000000000` creates the `payment_attempts`
+table (`txHash`, `asset`, `amount`, `outcome`, `reason`, indexed by
+`paymentId`, with a unique constraint on `(paymentId, txHash)`); the revert
+drops the table.

@@ -55,6 +55,21 @@ export class MerchantSettings {
   @ApiProperty({ default: false, description: 'Require TOTP or passkey enrollment for the entire team' })
   require2fa: boolean = false;
 
+  /**
+   * Optional Stellar memo template, e.g. "INV-{invoiceNumber}".
+   * Supported placeholders: {paymentId}, {invoiceNumber}, {reference}.
+   * Rendered memos must fit within Stellar's 28-byte text memo limit.
+   */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  @ApiPropertyOptional({
+    nullable: true,
+    default: null,
+    description:
+      'Stellar memo template with placeholders {paymentId}, {invoiceNumber}, {reference}. Rendered memo must be <= 28 bytes.',
+    example: 'INV-{invoiceNumber}',
+  })
+  memoTemplate: string | null = null;
+
   @CreateDateColumn()
   createdAt: Date;
 
