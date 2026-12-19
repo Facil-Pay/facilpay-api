@@ -240,6 +240,7 @@ Environment variables:
 - [Exports](docs/EXPORTS.md) — background export jobs
 - [Notifications](docs/NOTIFICATIONS.md) — in-app notification centre and email preferences
 - [Environment](docs/ENVIRONMENT.md) — environment variable reference
+- [Deployment](docs/DEPLOYMENT.md) — production deployment guide
 
 ## Handsoff notes
 
