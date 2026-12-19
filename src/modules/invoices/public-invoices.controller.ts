@@ -22,6 +22,9 @@ export class PublicInvoicesController {
   async findPublic(@Param('token') token: string) {
     const invoice = await this.invoicesService.findPublic(token);
     return {
+      poNumber: invoice.poNumber,
+      customFields: invoice.customFields,
+      attachments: (await this.invoicesService.listAttachments(invoice.id)).map(a => ({ id: a.id, filename: a.filename, mimeType: a.mimeType, size: a.size, url: `/v1/public/invoices/${token}/attachments/${a.id}` })),
       number: invoice.number,
       customerName: invoice.customerName,
       currency: invoice.currency,
@@ -36,6 +39,12 @@ export class PublicInvoicesController {
       lineItems: invoice.lineItems.map(item => ({ description: item.description, quantity: item.quantity,
         unitPrice: item.unitPrice, amount: item.amount, type: item.type })),
     };
+  }
+
+  @Get(':token/attachments/:attachmentId')
+  @ApiOperation({ summary: 'Download an attachment using the public invoice token' })
+  download(@Param('token') token: string, @Param('attachmentId') id: string, @Res() response: Response) {
+    return this.invoicesService.downloadAttachment(token, id, response);
   }
 
   @Post(':token/pay')

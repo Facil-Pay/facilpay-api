@@ -16,6 +16,12 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { DataSource, Repository, QueryRunner } from 'typeorm';
 import { randomBytes } from 'crypto';
 import type { Response } from 'express';
+import { InvoiceAttachment } from './invoice-attachment.entity';
+import { attachmentMime, MAX_INVOICE_ATTACHMENT_SIZE } from './attachment-content';
+import { InvoiceListDto } from './dto/invoice.dto';
+import { resolvePdfLocale } from '../notifications/i18n/pdf-locale';
+import { Customer } from '../customers/customer.entity';
+import { User } from '../users/user.entity';
 import { Invoice, InvoiceStatus } from './invoice.entity';
 import { InvoiceLineItem } from './invoice-line-item.entity';
 import { InvoiceSequence } from './entities/invoice-sequence.entity';
@@ -98,12 +104,15 @@ export class InvoicesService {
     }
   }
 
-  async findAll(merchantId: string): Promise<Invoice[]> {
-    return this.invoiceRepository.find({
-      where: { merchantId },
-      relations: { lineItems: true },
-      order: { number: 'DESC' },
-    });
+  async findAll(merchantId: string, filters: InvoiceListDto = {}): Promise<Invoice[]> {
+    const query = this.invoiceRepository.createQueryBuilder('invoice')
+      .leftJoinAndSelect('invoice.lineItems', 'lineItem')
+      .where('invoice.merchantId = :merchantId', { merchantId });
+    if (filters.poNumber !== undefined) query.andWhere('invoice.poNumber = :poNumber', { poNumber: filters.poNumber });
+    if (filters.search) query.andWhere(new Brackets(q => q
+      .where('invoice.poNumber ILIKE :search')
+      .orWhere('CAST(invoice.customFields AS text) ILIKE :search')), { search: '%' + filters.search + '%' });
+    return query.orderBy('invoice.number', 'DESC').getMany();
   }
 
   async findOne(merchantId: string, id: string): Promise<Invoice> {
@@ -190,6 +199,8 @@ export class InvoicesService {
     const invoiceNumber = await this.formatInvoiceNumber(merchantId, invoice.number);
     await this.emailNotificationService.sendInvoiceCreated(invoice.customerEmail, {
       invoiceNumber,
+      invoiceId: invoice.id,
+      attachments: await this.emailAttachments(invoice.id),
       customerName: invoice.customerName,
       amount: invoicePrice(invoice).amountDue,
       ccEmails: invoice.ccEmails,
@@ -294,6 +305,54 @@ export class InvoicesService {
       `inline; filename="${invoiceNumber}.pdf"`,
     );
     document.pipe(response);
+  }
+
+  async pdfLocale(invoice: Invoice): Promise<string> {
+    const customer = await this.dataSource.getRepository(Customer).findOne({ where: { merchantId: invoice.merchantId, email: invoice.customerEmail } });
+    const merchant = await this.dataSource.getRepository(User).findOneBy({ id: invoice.merchantId });
+    return resolvePdfLocale(customer?.metadata?.locale, merchant?.locale);
+  }
+
+  async listAttachments(invoiceId: string) {
+    return this.dataSource.getRepository(InvoiceAttachment).find({ where: { invoiceId }, order: { createdAt: 'ASC' } });
+  }
+
+  async addAttachment(merchantId: string, id: string, file?: { buffer: Buffer; originalname: string }) {
+    if (!file?.buffer) throw new BadRequestException('A file is required');
+    const mimeType = attachmentMime(file.buffer);
+    return this.dataSource.transaction(async manager => {
+      const invoice = await manager.findOne(Invoice, { where: { id, merchantId }, lock: { mode: 'pessimistic_write' } });
+      if (!invoice) throw new NotFoundException('Invoice not found');
+      this.assertDraft(invoice);
+      const attachments = await manager.find(InvoiceAttachment, { where: { invoiceId: id } });
+      if (attachments.reduce((sum, a) => sum + a.size, 0) + file.buffer.length > MAX_INVOICE_ATTACHMENT_SIZE) {
+        throw new BadRequestException('Total attachments cannot exceed 10 MiB per invoice');
+      }
+      const attachment = await manager.save(manager.create(InvoiceAttachment, {
+        invoiceId: id, filename: file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-255) || 'attachment',
+        mimeType, size: file.buffer.length, content: file.buffer,
+      }));
+      const { content, ...metadata } = attachment;
+      return metadata;
+    });
+  }
+
+  async downloadAttachment(token: string, attachmentId: string, response: Response) {
+    const invoice = await this.findPublic(token);
+    const attachment = await this.dataSource.getRepository(InvoiceAttachment).findOne({
+      where: { id: attachmentId, invoiceId: invoice.id },
+      select: { id: true, filename: true, mimeType: true, content: true },
+    });
+    if (!attachment) throw new NotFoundException('Attachment not found');
+    response.setHeader('Content-Type', attachment.mimeType);
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Content-Disposition', 'attachment; filename="' + attachment.filename + '"');
+    response.send(attachment.content);
+  }
+
+  private async emailAttachments(invoiceId: string) {
+    const attachments = await this.dataSource.getRepository(InvoiceAttachment).find({ where: { invoiceId }, select: { filename: true, mimeType: true, content: true } });
+    return attachments.map(a => ({ filename: a.filename, contentType: a.mimeType, content: a.content.toString('base64'), encoding: 'base64' as const }));
   }
 
   async pay(token: string, payerEmail?: string): Promise<unknown> {

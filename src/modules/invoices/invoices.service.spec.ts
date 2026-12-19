@@ -70,6 +70,7 @@ describe('InvoicesService', () => {
       configService,
       webhooksService,
     );
+    jest.spyOn(service as any, 'assignFinalInvoiceNumber').mockResolvedValue(undefined);
   });
 
   it('rejects editing invoices that have left DRAFT', async () => {
@@ -407,7 +408,7 @@ describe('InvoicesService', () => {
     it('includes line items and formatted invoice number in the payload', async () => {
       const invoice = makeInvoice({
         number: 42,
-        status: InvoiceStatus.OPEN,
+        status: InvoiceStatus.DRAFT,
         lineItems: [
           { description: 'Consulting', quantity: '2', unitPrice: '50.00', amount: '100.00', productId: null } as any,
         ],

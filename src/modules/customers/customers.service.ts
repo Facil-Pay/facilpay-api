@@ -142,6 +142,40 @@ export class CustomersService {
     return saved;
   }
 
+  async erase(id: string, merchantId: string, actorId: string, actorType: 'user' | 'api_key' = 'user') {
+    return this.dataSource.transaction(async manager => {
+      const customer = await manager.findOne(Customer, { where: { id, merchantId }, withDeleted: true, lock: { mode: 'pessimistic_write' } });
+      if (!customer) throw new NotFoundException('Customer not found');
+      if (customer.erasedAt) return { id, erasedAt: customer.erasedAt };
+      const email = customer.email;
+      const placeholder = 'erased-' + id + '@example.invalid';
+      // Capture IDs before removing email-based links used by legacy records.
+      const payments: Array<{ id: string; payerEmail?: string | null }> = await manager.query(`SELECT p."id", p."payerEmail" FROM "payments" p WHERE p."merchantId" = $1 AND (p."customerId" = $2 OR LOWER(p."payerEmail") = LOWER($3) OR p."invoiceId" IN (SELECT "id" FROM "invoices" WHERE "merchantId" = $1 AND LOWER("customerEmail") = LOWER($3)))`, [merchantId, id, email]);
+      const invoices = await manager.query(`SELECT "id", "customerEmail" FROM "invoices" WHERE "merchantId" = $1 AND (LOWER("customerEmail") = LOWER($2) OR "paymentId" = ANY($3::uuid[]) OR "id" IN (SELECT "invoiceId" FROM "payments" WHERE "id" = ANY($3::uuid[])))`, [merchantId, email, payments.map(p => p.id)]);
+      const invoiceIds = invoices.map(i => i.id);
+      const emails = [...new Set([email, ...payments.map(p => p.payerEmail), ...invoices.map(i => i.customerEmail)]
+        .filter((value): value is string => typeof value === 'string')
+        .map(value => value.trim().toLowerCase()))].sort();
+      for (const address of emails) {
+        await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['customer-email:' + address]);
+      }
+      await manager.query(`DELETE FROM "invoice_attachments" WHERE "invoiceId" = ANY($1::uuid[])`, [invoiceIds]);
+      await manager.query(`UPDATE "invoice_line_items" SET "description" = $1 WHERE "invoiceId" = ANY($2::uuid[])`, ['Erased', invoiceIds]);
+      await manager.query(`UPDATE "invoices" SET "customerEmail" = $1, "customerName" = $2, "poNumber" = NULL, "customFields" = '[]'::jsonb WHERE "id" = ANY($3::uuid[])`, [placeholder, 'Erased customer', invoiceIds]);
+      await manager.query(`UPDATE "email_logs" SET "recipientEmail" = $1, "subject" = $2, "errorMessage" = NULL, "providerMessageId" = NULL WHERE LOWER("recipientEmail") = ANY($3::text[]) OR "paymentId"::text = ANY($4::text[])`, [placeholder, 'Erased', emails, payments.map(p => p.id)]);
+      await manager.query(`UPDATE "payments" SET "customerId" = $2, "payerEmail" = NULL, "payerName" = NULL, "payerPhone" = NULL, "payerLocale" = NULL, "metadata" = NULL, "tags" = '{}', "description" = NULL, "externalReference" = NULL, "callbackUrl" = NULL, "invoiceToken" = NULL WHERE "id" = ANY($1::uuid[])`, [payments.map(p => p.id), id]);
+      await manager.query(`UPDATE "recurring_payments" SET "payerEmail" = NULL, "metadata" = NULL, "description" = NULL, "callbackUrl" = NULL, "status" = 'cancelled', "cancelTokenHash" = NULL WHERE "merchantId" = $1 AND ("customerId" = $2 OR LOWER("payerEmail") = LOWER($3))`, [merchantId, id, email]);
+      await manager.query(`UPDATE "checkout_sessions" SET "customerEmail" = NULL, "lineItems" = '[]'::jsonb, "successUrl" = '', "cancelUrl" = '' WHERE "merchantId" = $1 AND ("customerId" = $2 OR LOWER("customerEmail") = LOWER($3))`, [merchantId, id, email]);
+      await manager.query('DELETE FROM "payment_notes" WHERE "paymentId" = ANY($1::uuid[])', [payments.map(p => p.id)]);
+      await manager.delete(CustomerNote, { customerId: id });
+      await manager.delete(CustomerWallet, { customerId: id });
+      const erasedAt = new Date();
+      await manager.update(Customer, { id, merchantId }, { email: placeholder, name: 'Erased customer', phone: null, metadata: null, tags: [], erasedAt, deletedAt: erasedAt });
+      await this.auditLogsService.record({ actorId, actorType, action: 'customer.erased', resourceType: 'customer', resourceId: id, metadata: { merchantId, erasedAt: erasedAt.toISOString() } }, manager);
+      return { id, erasedAt };
+    });
+  }
+
   async remove(id: string, merchantId: string): Promise<void> {
     const customer = await this.findOne(id, merchantId);
     await this.customerRepository.softDelete(customer.id);

@@ -225,3 +225,7 @@ When a merchant has a category disabled, the corresponding email method returns 
 - **In-app notifications** are stored in the `in_app_notifications` table and exposed via the `/v1/notifications` endpoints. They are created synchronously inside merchant email-notification methods.
 - **Transactional emails** are queued via BullMQ (`emails` queue) and processed by the email processor, which renders MJML templates and sends through the configured SMTP provider. Each email is logged in the `email_logs` table with delivery status tracking.
 - **Preferences** are stored in the `notification_preferences` table, keyed by `(userId, category)`. The `isEmailEnabled` helper checks the stored flag (defaulting to `true` when no row exists) and always returns `true` for the `security` category.
+
+## Invoice documents
+
+Invoice-created emails carry uploaded PDF/PNG/JPEG files as base64 MIME attachments. Invoice and payment receipt PDF labels use the bundles in `i18n/pdf-messages.ts` with English fallback. PDF language comes from the customer preference, then merchant preference; payment receipts also use the captured payer locale when the customer has no preference. Erased customers’ queued invoice/payment emails are skipped to prevent personal data from being reintroduced into email logs.

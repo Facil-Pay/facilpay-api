@@ -7,6 +7,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { randomBytes } from 'crypto';
 import type { Response } from 'express';
+import { resolvePdfLocale } from '../notifications/i18n/pdf-locale';
+import { User } from '../users/user.entity';
+import { Customer } from '../customers/customer.entity';
 import { Payment, PaymentStatus } from './payment.entity';
 import { generateInvoicePdf } from './export/invoice.generator';
 import { AppLogger } from '../logger/logger.service';
@@ -102,7 +105,11 @@ export class InvoiceService {
       merchantBranding = await this.merchantsService.getBrandingWithDefaults(payment.merchantId);
     }
 
+    const customer = payment.customerId ? await this.paymentRepository.manager.getRepository(Customer).findOne({ where: { id: payment.customerId }, withDeleted: true }) : null;
+    const merchant = payment.merchantId ? await this.paymentRepository.manager.getRepository(User).findOneBy({ id: payment.merchantId }) : null;
+    const locale = resolvePdfLocale(customer?.metadata?.locale, payment.payerLocale, merchant?.locale);
     const doc = generateInvoicePdf({
+      locale,
       payment,
       invoiceNumber,
       generatedAt: new Date(),

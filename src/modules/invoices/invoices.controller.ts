@@ -3,6 +3,9 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import {
   Body,
+  Query,
+  UploadedFile,
+  UseInterceptors,
   Controller,
   Delete,
   Get,
@@ -13,6 +16,9 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { MAX_ATTACHMENT_SIZE } from './attachment-content';
+import { InvoiceListDto } from './dto/invoice.dto';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiTags, ApiOperation, ApiConflictResponse, ApiForbiddenResponse, ApiHeader } from '@nestjs/swagger';
 import { InvoicesService } from './invoices.service';
@@ -43,6 +49,7 @@ export class InvoicesController {
   }
 
   @Get(':id/pdf')
+  @ApiOperation({ summary: 'Download invoice PDF using customer or merchant locale' })
   streamPdf(@Param('id') id: string, @Req() req: any, @Res() response: Response) {
     return this.invoicesService.streamPdf(req.invoiceMerchantId, id, response);
   }

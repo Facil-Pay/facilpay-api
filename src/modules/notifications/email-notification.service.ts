@@ -609,14 +609,17 @@ export class EmailNotificationService {
     },
     jobId?: string,
   ): Promise<void> {
+    const { attachments, invoiceId, ...templateData } = data;
     await this.enqueue({
       to,
       cc: data.ccEmails,
       bcc: data.bccEmails,
       subject: `Invoice ${data.invoiceNumber} from FacilPay`,
+      invoiceId,
+      attachments,
       templateName: 'invoice-created',
       templateData: {
-        ...data,
+        ...templateData,
         dueDate: formatDate(new Date(data.dueDate)),
         formattedAmount: formatMoney(data.amount, data.currency),
       },

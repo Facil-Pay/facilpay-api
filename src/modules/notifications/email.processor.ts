@@ -7,6 +7,7 @@ import { EmailService } from './email.service';
 import { EmailEventType } from './email-log.entity';
 
 export interface SendEmailJobData {
+  attachments?: Array<{ filename: string; contentType: string; content: string; encoding: 'base64' }>;
   to: string;
   cc?: string[];
   bcc?: string[];
@@ -15,6 +16,7 @@ export interface SendEmailJobData {
   templateData: Record<string, any>;
   eventType: EmailEventType;
   recipientRole: string;
+  invoiceId?: string;
   paymentId?: string;
   refundId?: string;
   includeUnsubscribe?: boolean;

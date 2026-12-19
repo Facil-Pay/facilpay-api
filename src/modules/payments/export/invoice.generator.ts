@@ -1,8 +1,11 @@
+import { pdfText } from '../../notifications/i18n/pdf-messages';
+import { formatDate, formatMoney, intlLocale } from '../../notifications/i18n/locale';
 import type PDFKitType from 'pdfkit';
 import PDFDocument from 'pdfkit';
 import type { Payment } from '../payment.entity';
 
 export interface InvoiceData {
+  locale?: string | null;
   payment: Payment;
   invoiceNumber: string;
   generatedAt: Date;
@@ -16,7 +19,10 @@ export interface InvoiceData {
 }
 
 export interface StandaloneInvoiceData {
+  locale?: string | null;
   invoice: {
+    poNumber?: string | null;
+    customFields?: Array<{ label: string; value: string }>;
     number: number;
     status: string;
     customerName: string | null;
@@ -99,6 +105,9 @@ function labelRow(
 export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
   const { payment, invoiceNumber, generatedAt, branding } = data;
   const brand = { ...DEFAULT_BRANDING, ...branding };
+  const t = (key: string) => pdfText(data.locale, key);
+  const amount = (value: string | number, currency: string) => formatMoney(value, currency, data.locale);
+  const date = (value: Date) => formatDate(value, data.locale);
   const doc = new PDFDocument({ size: 'A4', margin: 50 });
 
   const pageLeft = doc.page.margins.left;
@@ -118,14 +127,14 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
     .font('Helvetica')
     .fontSize(10)
     .fillColor('#666666')
-    .text('Payment Invoice', pageLeft, 80);
+    .text(t("Payment Invoice"), pageLeft, 80);
 
   // Invoice number block (top-right)
   doc
     .font('Helvetica-Bold')
     .fontSize(10)
     .fillColor('#1a1a2e')
-    .text('INVOICE', pageRight - 160, 50, { width: 160, align: 'right' });
+    .text(t("INVOICE"), pageRight - 160, 50, { width: 160, align: 'right' });
 
   doc
     .font('Helvetica')
@@ -140,7 +149,7 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
     .font('Helvetica')
     .fontSize(9)
     .fillColor('#666666')
-    .text(`Generated: ${generatedAt.toUTCString()}`, pageRight - 160, 80, {
+    .text(`${t("Generated")}: ${date(generatedAt)}`, pageRight - 160, 80, {
       width: 160,
       align: 'right',
     });
@@ -156,28 +165,28 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
     .font('Helvetica-Bold')
     .fontSize(11)
     .fillColor('#1a1a2e')
-    .text('Transaction Details', pageLeft, y);
+    .text(t("Transaction Details"), pageLeft, y);
 
   y += 20;
   drawHRule(doc, y);
   y += 12;
 
   const rows: Array<[string, string]> = [
-    ['Transaction ID', payment.id],
-    ['Status', payment.status],
-    ['Date', (payment.createdAt as Date).toUTCString()],
+    [t("Transaction ID"), payment.id],
+    [t("Status"), t(payment.status)],
+    [t("Date"), date(payment.createdAt as Date)],
     [
-      'Amount',
-      `${Number(payment.amount).toFixed(2)} ${payment.currency}`,
+      t("Amount"),
+      `${amount(payment.amount, payment.currency)}`,
     ],
   ];
 
   if (payment.description) {
-    rows.push(['Description', payment.description]);
+    rows.push([t("Description"), payment.description]);
   }
 
   if (payment.externalReference) {
-    rows.push(['Reference', payment.externalReference]);
+    rows.push([t("Reference"), payment.externalReference]);
   }
 
   for (const [label, value] of rows) {
@@ -196,19 +205,19 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
     .font('Helvetica-Bold')
     .fontSize(11)
     .fillColor('#1a1a2e')
-    .text('Merchant Details', pageLeft, y);
+    .text(t("Merchant Details"), pageLeft, y);
 
   y += 20;
   drawHRule(doc, y);
   y += 12;
 
   if (payment.merchantId) {
-    labelRow(doc, 'Merchant ID', payment.merchantId, y);
+    labelRow(doc, t("Merchant ID"), payment.merchantId, y);
     y += 20;
   }
 
   if (payment.merchantEmail) {
-    labelRow(doc, 'Merchant Email', payment.merchantEmail, y);
+    labelRow(doc, t("Merchant Email"), payment.merchantEmail, y);
     y += 20;
   }
 
@@ -217,7 +226,7 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
       .font('Helvetica')
       .fontSize(9)
       .fillColor('#999999')
-      .text('No merchant details available.', pageLeft, y);
+      .text(t("No merchant details available."), pageLeft, y);
     y += 20;
   }
 
@@ -232,21 +241,21 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
     .font('Helvetica-Bold')
     .fontSize(11)
     .fillColor('#1a1a2e')
-    .text('Payer Details', pageLeft, y);
+    .text(t("Payer Details"), pageLeft, y);
 
   y += 20;
   drawHRule(doc, y);
   y += 12;
 
   if (payment.payerEmail) {
-    labelRow(doc, 'Payer Email', payment.payerEmail, y);
+    labelRow(doc, t("Payer Email"), payment.payerEmail, y);
     y += 20;
   } else {
     doc
       .font('Helvetica')
       .fontSize(9)
       .fillColor('#999999')
-      .text('No payer details available.', pageLeft, y);
+      .text(t("No payer details available."), pageLeft, y);
     y += 20;
   }
 
@@ -272,7 +281,7 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
     .font('Helvetica-Bold')
     .fontSize(10)
     .fillColor('#1a1a2e')
-    .text('Payment Summary', boxX + boxPadding, boxY + boxPadding, {
+    .text(t("Payment Summary"), boxX + boxPadding, boxY + boxPadding, {
       width: boxWidth - boxPadding * 2,
     });
 
@@ -281,7 +290,7 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
     .fontSize(9)
     .fillColor('#555555')
     .text(
-      `Amount: ${Number(payment.amount).toFixed(2)} ${payment.currency}`,
+      `${t("Amount")}: ${amount(payment.amount, payment.currency)}`,
       boxX + boxPadding,
       boxY + 28,
       { width: boxWidth - boxPadding * 2 },
@@ -289,7 +298,7 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
 
   if (Number(payment.feeAmount) > 0) {
     doc.text(
-      `Fee: ${Number(payment.feeAmount).toFixed(2)} ${payment.currency}`,
+      `${t("Fee")}: ${amount(payment.feeAmount, payment.currency)}`,
       boxX + boxPadding,
       boxY + 44,
       { width: boxWidth - boxPadding * 2 },
@@ -300,7 +309,7 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
       .fontSize(10)
       .fillColor('#1a1a2e')
       .text(
-        `Net: ${Number(payment.netAmount).toFixed(2)} ${payment.currency}`,
+        `${t("Net")}: ${amount(payment.netAmount, payment.currency)}`,
         boxX + boxPadding,
         boxY + 58,
         { width: boxWidth - boxPadding * 2 },
@@ -311,7 +320,7 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
       .fontSize(10)
       .fillColor('#1a1a2e')
       .text(
-        `Total: ${Number(payment.amount).toFixed(2)} ${payment.currency}`,
+        `${t("Total")}: ${amount(payment.amount, payment.currency)}`,
         boxX + boxPadding,
         boxY + 44,
         { width: boxWidth - boxPadding * 2 },
@@ -327,7 +336,7 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
   drawHRule(doc, footerY);
 
   const footerText = brand.supportUrl 
-    ? `This is an automatically generated invoice. ${brand.displayName} — ${brand.supportUrl}`
+    ? `${t("This is an automatically generated invoice.")} ${brand.displayName} — ${brand.supportUrl}`
     : `This is an automatically generated invoice. ${brand.displayName}`;
 
   doc
@@ -350,6 +359,11 @@ export function generateStandaloneInvoicePdf(
 ): PDFKitType.PDFDocument {
   const { invoice } = data;
   const brand = { ...DEFAULT_BRANDING, ...data.branding };
+  const t = (key: string) => pdfText(data.locale, key);
+  const amount = (value: string | number, currency: string) => formatMoney(value, currency, data.locale);
+  const date = (value: Date) => formatDate(value, data.locale);
+  const number = (value: string | number) => new Intl.NumberFormat(intlLocale(data.locale), { maximumFractionDigits: 3 }).format(Number(value));
+  const number = (value: string | number) => new Intl.NumberFormat(intlLocale(data.locale), { maximumFractionDigits: 3 }).format(Number(value));
   const doc = new PDFDocument({ size: 'A4', margin: 50 });
   const left = doc.page.margins.left;
   const right = doc.page.width - doc.page.margins.right;
@@ -357,17 +371,17 @@ export function generateStandaloneInvoicePdf(
   const invoiceNumber = `INV-${String(invoice.number).padStart(6, '0')}`;
 
   doc.font('Helvetica-Bold').fontSize(24).fillColor(brand.primaryColor).text(brand.displayName, left, 50);
-  doc.font('Helvetica').fontSize(10).fillColor('#666666').text('Invoice', left, 80);
+  doc.font('Helvetica').fontSize(10).fillColor('#666666').text(t("Invoice"), left, 80);
   doc.font('Helvetica-Bold').fontSize(10).fillColor(brand.primaryColor)
     .text(invoiceNumber, right - 160, 50, { width: 160, align: 'right' });
   doc.font('Helvetica').fontSize(9).fillColor('#333333')
-    .text(`Status: ${invoice.status}`, right - 160, 66, { width: 160, align: 'right' })
-    .text(`Issued: ${invoice.createdAt.toUTCString()}`, right - 160, 80, { width: 160, align: 'right' })
-    .text(`Due: ${invoice.dueDate.toUTCString()}`, right - 160, 94, { width: 160, align: 'right' });
+    .text(`${t("Status")}: ${t(invoice.status)}`, right - 160, 66, { width: 160, align: 'right' })
+    .text(`${t("Issued")}: ${date(invoice.createdAt)}`, right - 160, 80, { width: 160, align: 'right' })
+    .text(`${t("Due")}: ${date(invoice.dueDate)}`, right - 160, 94, { width: 160, align: 'right' });
   drawHRule(doc, 120);
 
   let y = 138;
-  doc.font('Helvetica-Bold').fontSize(11).fillColor(brand.primaryColor).text('Bill To', left, y);
+  doc.font('Helvetica-Bold').fontSize(11).fillColor(brand.primaryColor).text(t("Bill To"), left, y);
   y += 18;
   doc.font('Helvetica').fontSize(9).fillColor('#111111')
     .text(invoice.customerName || invoice.customerEmail, left, y, { width });
@@ -376,30 +390,39 @@ export function generateStandaloneInvoicePdf(
     doc.text(invoice.customerEmail, left, y, { width });
   }
 
-  y += 32;
+  y += 24;
+  if (invoice.poNumber) {
+    doc.text(t('Purchase order') + ': ' + invoice.poNumber, left, y, { width });
+    y = doc.y + 10;
+  }
+  for (const field of invoice.customFields ?? []) {
+    doc.text(field.label + ': ' + field.value, left, y, { width });
+    y = doc.y + 10;
+  }
+  y += 8;
   doc.font('Helvetica-Bold').fontSize(9).fillColor('#555555');
-  doc.text('Description', left, y, { width: width * 0.48 });
-  doc.text('Qty', left + width * 0.5, y, { width: width * 0.12, align: 'right' });
-  doc.text('Unit price', left + width * 0.64, y, { width: width * 0.17, align: 'right' });
-  doc.text('Amount', left + width * 0.83, y, { width: width * 0.17, align: 'right' });
+  doc.text(t("Description"), left, y, { width: width * 0.48 });
+  doc.text(t("Qty"), left + width * 0.5, y, { width: width * 0.12, align: 'right' });
+  doc.text(t("Unit price"), left + width * 0.64, y, { width: width * 0.17, align: 'right' });
+  doc.text(t("Amount"), left + width * 0.83, y, { width: width * 0.17, align: 'right' });
   y += 16;
   drawHRule(doc, y);
   y += 10;
   for (const item of invoice.lineItems) {
     doc.font('Helvetica').fontSize(9).fillColor('#111111');
     doc.text(item.description, left, y, { width: width * 0.48 });
-    doc.text(String(item.quantity), left + width * 0.5, y, { width: width * 0.12, align: 'right' });
-    doc.text(`${Number(item.unitPrice).toFixed(2)} ${invoice.currency}`, left + width * 0.64, y, { width: width * 0.17, align: 'right' });
-    doc.text(`${Number(item.amount).toFixed(2)} ${invoice.currency}`, left + width * 0.83, y, { width: width * 0.17, align: 'right' });
+    doc.text(number(item.quantity), left + width * 0.5, y, { width: width * 0.12, align: 'right' });
+    doc.text(`${amount(item.unitPrice, invoice.currency)}`, left + width * 0.64, y, { width: width * 0.17, align: 'right' });
+    doc.text(`${amount(item.amount, invoice.currency)}`, left + width * 0.83, y, { width: width * 0.17, align: 'right' });
     y += 20;
   }
 
   y += 6;
   drawHRule(doc, y);
   y += 12;
-  labelRow(doc, 'Subtotal', `${Number(invoice.subtotal).toFixed(2)} ${invoice.currency}`, y);
+  labelRow(doc, t("Subtotal"), `${amount(invoice.subtotal, invoice.currency)}`, y);
   y += 18;
-  labelRow(doc, `Tax (${Number(invoice.taxRate).toFixed(2)}%)`, `${Number(invoice.taxAmount).toFixed(2)} ${invoice.currency}`, y);
+  labelRow(doc, `${t("Tax")} (${number(invoice.taxRate)}%)`, `${amount(invoice.taxAmount, invoice.currency)}`, y);
   y += 20;
   if (Number(invoice.discountAmount ?? 0) > 0) {
     labelRow(doc, 'Early payment discount' + (invoice.discountDeadline ? ' (before ' + invoice.discountDeadline.toISOString() + ')' : ''), '-' + invoice.discountAmount + ' ' + invoice.currency, y);

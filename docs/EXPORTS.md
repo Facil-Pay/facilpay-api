@@ -435,3 +435,7 @@ Download URLs are signed with HMAC-SHA256 to prevent tampering. The signature bi
 
 - [Environment](ENVIRONMENT.md) — Configuration reference
 - [Payments](../README.md#payments) — Synchronous payment export endpoint
+
+## Invoice purchase orders and custom fields
+
+Invoice exports include `poNumber` and `customFields`. Custom fields are JSON-encoded in CSV cells. Set `filters.poNumber` to export only invoices with an exact PO number match. Existing merchant ownership filtering applies.

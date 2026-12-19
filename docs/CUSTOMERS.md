@@ -1302,3 +1302,11 @@ and billing period.
 Each schedule period has a unique occurrence record.
 Repeated cron execution or application restarts must not
 create a duplicate invoice for the same period.
+
+## Irreversible customer erasure
+
+`POST /v1/customers/:id/erase` requires `customers:admin` scope (or the platform ADMIN role for session authentication). Ownership is checked against the authenticated merchant. A successful response contains `id` and `erasedAt`; repeating the request returns the existing timestamp.
+
+Erasure replaces the email with a unique non-deliverable placeholder, clears phone, metadata (including addresses), tags, notes and wallets, replaces the name with a placeholder and soft-deletes the customer. Related payments lose payer contact details, metadata, descriptions, internal payment notes and external references. Related invoices lose customer contact details, PO/custom fields, line item descriptions and attachment files. Email logs lose recipient, subject, error text and provider message IDs. Recurring plans are cancelled and scrubbed; checkout contact data is cleared. Amounts, currencies and transaction hashes remain. Queued payment/invoice email delivery checks for erasure before sending or creating logs, and serialises with erasure by recipient.
+
+The database changes and the `customer.erased` audit entry (actor, customer ID and timestamp) share one transaction. Erased customers cannot be edited or used for new payments through normal active-customer lookups. Schema rollback removes erasure tracking; it cannot recover erased personal data.

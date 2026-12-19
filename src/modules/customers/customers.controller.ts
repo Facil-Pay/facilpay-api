@@ -27,6 +27,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { CustomerErasureGuard } from './customer-erasure.guard';
 import { CustomersService } from './customers.service';
 import { Customer } from './customer.entity';
 import { CustomerNote } from './entities/customer-note.entity';
@@ -186,6 +187,18 @@ export class CustomersController {
     @CurrentUser() user: User,
   ): Promise<Customer> {
     return this.customersService.update(id, user.id, dto);
+  }
+
+  @Post(':id/erase')
+  @RequireScope('customers:admin')
+  @UseGuards(CustomerErasureGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Irreversibly erase customer personal data while retaining financial amounts' })
+  @ApiParam({ name: 'id', description: 'Customer UUID' })
+  @ApiOkResponse({ description: 'Personal data erased and audit entry recorded.' })
+  @ApiNotFoundResponse({ description: 'Customer not found for this merchant.' })
+  erase(@Param('id') id: string, @CurrentUser() user: User, @Req() req: any) {
+    return this.customersService.erase(id, user.id, req.apiKey?.id ?? user.id, req.apiKey ? 'api_key' : 'user');
   }
 
   @Post(':id/merge')

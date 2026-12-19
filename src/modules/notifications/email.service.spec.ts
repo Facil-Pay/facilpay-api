@@ -9,7 +9,7 @@ const mockLogger = {
 describe('EmailService', () => {
   let service: EmailService;
   let mailer: { sendMail: jest.Mock };
-  let emailLogRepo: { save: jest.Mock };
+  let emailLogRepo: { save: jest.Mock; manager: { query: jest.Mock; transaction: jest.Mock } };
   let suppressionRepo: { count: jest.Mock };
 
   const options = {
@@ -24,7 +24,7 @@ describe('EmailService', () => {
 
   beforeEach(() => {
     mailer = { sendMail: jest.fn().mockResolvedValue({ messageId: '<abc@facilpay>' }) };
-    emailLogRepo = { save: jest.fn() };
+    emailLogRepo = { save: jest.fn(), manager: { query: jest.fn().mockResolvedValue([]), transaction: jest.fn(async fn => fn({ query: jest.fn(), getRepository: () => emailLogRepo })) } };
     suppressionRepo = { count: jest.fn().mockResolvedValue(0) };
     const config = { get: jest.fn((_key: string, def?: unknown) => def) } as unknown as ConfigService;
 
