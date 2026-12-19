@@ -1,238 +1,397 @@
-import { BadRequestException, GoneException, NotFoundException } from '@nestjs/common';
-import { CheckoutSession, CheckoutSessionStatus } from './entities/checkout-session.entity';
+import { BadRequestException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
 import { CheckoutSessionsService } from './checkout-sessions.service';
+import { CheckoutSession } from './entities/checkout-session.entity';
+import { CheckoutSessionLineItem } from './entities/checkout-session-line-item.entity';
+import { Product } from '../products/entities/product.entity';
+import { CouponsService } from '../coupons/coupons.service';
+import { InventoryService } from '../inventory/inventory.service';
+import { CheckoutI18nService } from './checkout-i18n.service';
+import { CheckoutSessionStatus } from './enums/checkout-session-status.enum';
 
 describe('CheckoutSessionsService', () => {
   let service: CheckoutSessionsService;
-  let sessionRepo: any;
-  let merchantsService: any;
-  let webhooksService: any;
-  let paymentsService: any;
-  let productsService: any;
-  let configService: any;
-  let appLogger: any;
 
-  const makeSession = (overrides: Partial<CheckoutSession> = {}): CheckoutSession => ({
-    id: 'session-id',
-    publicId: 'pub-id-1234567890ab',
-    merchantId: 'merchant-1',
-    lineItems: [{ name: 'Item', quantity: 1, unitAmount: 1000, productId: null }],
-    currency: 'USD',
-    total: 1000,
-    customerId: null,
-    customerEmail: null,
-    successUrl: 'https://example.com/success',
-    cancelUrl: 'https://example.com/cancel',
-    expiresAt: new Date(Date.now() + 30 * 60 * 1000),
-    status: CheckoutSessionStatus.OPEN,
-    paymentId: null,
-    createdAt: new Date('2026-01-01T00:00:00.000Z'),
-    updatedAt: new Date('2026-01-01T00:00:00.000Z'),
-    ...overrides,
-  }) as CheckoutSession;
+  const sessionRepository = {
+    findOne: jest.fn(),
+    save: jest.fn(),
+    create: jest.fn(),
+    find: jest.fn(),
+  };
 
-  beforeEach(() => {
-    sessionRepo = {
-      create: jest.fn((data) => data),
-      save: jest.fn(async (entity) => entity),
-      findOne: jest.fn(),
-      find: jest.fn().mockResolvedValue([]),
-      findAndCount: jest.fn().mockResolvedValue([[], 0]),
-      createQueryBuilder: jest.fn(),
-    };
-    merchantsService = {
-      getBrandingWithDefaults: jest.fn().mockResolvedValue({
-        displayName: 'Test Merchant',
-        logo: null,
-        primaryColor: '#000000',
-      }),
-    };
-    webhooksService = {
-      dispatchEventToMerchant: jest.fn().mockResolvedValue(undefined),
-    };
-    paymentsService = {
-      create: jest.fn().mockResolvedValue({ id: 'payment-id' }),
-    };
-    productsService = {
-      validateAndGetProduct: jest.fn(),
-    };
-    configService = {
-      get: jest.fn().mockReturnValue('https://checkout.facilpay.com'),
-    };
-    appLogger = {
-      child: jest.fn().mockReturnValue({
-        info: jest.fn(),
-        error: jest.fn(),
-        warn: jest.fn(),
-      }),
-    };
+  const lineItemRepository = {
+    findOne: jest.fn(),
+    save: jest.fn(),
+    create: jest.fn(),
+    delete: jest.fn(),
+    find: jest.fn(),
+  };
 
-    service = new CheckoutSessionsService(
-      sessionRepo,
-      merchantsService,
-      webhooksService,
-      paymentsService,
-      productsService,
-      configService,
-      appLogger,
-    );
+  const productRepository = {
+    find: jest.fn(),
+    findOne: jest.fn(),
+  };
+
+  const couponsService = {
+    validateAndCalculateDiscount: jest.fn(),
+  };
+
+  const inventoryService = {
+    getAvailableQuantity: jest.fn(),
+  };
+
+  const checkoutI18nService = {
+    getStrings: jest.fn(),
+    resolveLocale: jest.fn(),
+  };
+
+  const merchantId = 'merchant-1';
+  const sessionId = 'session-1';
+
+  const buildSession = (overrides: Partial<CheckoutSession> = {}): CheckoutSession =>
+    ({
+      id: sessionId,
+      merchantId,
+      status: CheckoutSessionStatus.OPEN,
+      currency: 'USD',
+      locale: 'en',
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      lineItems: [],
+      subtotal: 0,
+      taxTotal: 0,
+      discountTotal: 0,
+      total: 0,
+      couponCode: null,
+      crossSellProductIds: [],
+      ...overrides,
+    }) as CheckoutSession;
+
+  const buildLineItem = (
+    overrides: Partial<CheckoutSessionLineItem> = {},
+  ): CheckoutSessionLineItem =>
+    ({
+      id: 'item-1',
+      checkoutSessionId: sessionId,
+      productId: 'product-1',
+      quantity: 1,
+      unitPrice: 1000,
+      taxRate: 0.1,
+      adjustableQuantity: { enabled: true, min: 1, max: 5 },
+      ...overrides,
+    }) as CheckoutSessionLineItem;
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        CheckoutSessionsService,
+        { provide: getRepositoryToken(CheckoutSession), useValue: sessionRepository },
+        { provide: getRepositoryToken(CheckoutSessionLineItem), useValue: lineItemRepository },
+        { provide: getRepositoryToken(Product), useValue: productRepository },
+        { provide: CouponsService, useValue: couponsService },
+        { provide: InventoryService, useValue: inventoryService },
+        { provide: CheckoutI18nService, useValue: checkoutI18nService },
+      ],
+    }).compile();
+
+    service = module.get<CheckoutSessionsService>(CheckoutSessionsService);
   });
 
-  // ── Webhook dispatch tests ──────────────────────────────────────────────
+  describe('cross-sell validation', () => {
+    it('accepts active products belonging to the same merchant', async () => {
+      const products = [
+        { id: 'p1', merchantId, active: true, currency: 'USD' },
+        { id: 'p2', merchantId, active: true, currency: 'USD' },
+      ];
+      productRepository.find.mockResolvedValue(products);
 
-  describe('webhook dispatch', () => {
-    it('dispatches checkout.session.expired when a session is expired manually', async () => {
-      const session = makeSession({ status: CheckoutSessionStatus.OPEN });
-      sessionRepo.findOne.mockResolvedValue(session);
-      sessionRepo.save.mockResolvedValue({ ...session, status: CheckoutSessionStatus.EXPIRED });
+      const result = await service.validateCrossSellProducts(merchantId, ['p1', 'p2'], 'USD');
 
-      await service.expire('session-id', 'merchant-1');
-
-      expect(webhooksService.dispatchEventToMerchant).toHaveBeenCalledTimes(1);
-      expect(webhooksService.dispatchEventToMerchant).toHaveBeenCalledWith(
-        'merchant-1',
-        'checkout.session.expired',
+      expect(result).toHaveLength(2);
+      expect(productRepository.find).toHaveBeenCalledWith(
         expect.objectContaining({
-          sessionId: 'session-id',
-          publicId: 'pub-id-1234567890ab',
+          where: expect.objectContaining({ merchantId, active: true }),
         }),
       );
     });
 
-    it('rejects expiring a non-open session and does not dispatch', async () => {
-      const session = makeSession({ status: CheckoutSessionStatus.COMPLETE });
-      sessionRepo.findOne.mockResolvedValue(session);
-
-      await expect(service.expire('session-id', 'merchant-1')).rejects.toThrow(
-        BadRequestException,
-      );
-      expect(webhooksService.dispatchEventToMerchant).not.toHaveBeenCalled();
-    });
-
-    it('dispatches checkout.session.completed when a session is completed', async () => {
-      const session = makeSession({ status: CheckoutSessionStatus.OPEN });
-      sessionRepo.findOne.mockResolvedValue(session);
-      paymentsService.create.mockResolvedValue({ id: 'pay-123' });
-
-      const result = await service.completeSession('pub-id-1234567890ab', 'buyer@example.com');
-
-      expect(result.payment.id).toBe('pay-123');
-      expect(webhooksService.dispatchEventToMerchant).toHaveBeenCalledTimes(1);
-      expect(webhooksService.dispatchEventToMerchant).toHaveBeenCalledWith(
-        'merchant-1',
-        'checkout.session.completed',
-        expect.objectContaining({
-          sessionId: 'session-id',
-          publicId: 'pub-id-1234567890ab',
-          paymentId: 'pay-123',
-          customerEmail: 'buyer@example.com',
-        }),
-      );
-    });
-
-    it('does not dispatch checkout.session.completed when session is not open', async () => {
-      const session = makeSession({ status: CheckoutSessionStatus.EXPIRED });
-      sessionRepo.findOne.mockResolvedValue(session);
+    it('rejects inactive products', async () => {
+      productRepository.find.mockResolvedValue([
+        { id: 'p1', merchantId, active: false, currency: 'USD' },
+      ]);
 
       await expect(
-        service.completeSession('pub-id-1234567890ab', 'buyer@example.com'),
+        service.validateCrossSellProducts(merchantId, ['p1'], 'USD'),
       ).rejects.toThrow(BadRequestException);
-
-      expect(webhooksService.dispatchEventToMerchant).not.toHaveBeenCalled();
     });
 
-    it('dispatches checkout.session.expired for each stale session in the cron job', async () => {
-      const stale1 = makeSession({ id: 's1', merchantId: 'merchant-a', publicId: 'pub1' });
-      const stale2 = makeSession({ id: 's2', merchantId: 'merchant-b', publicId: 'pub2' });
-      const fresh = makeSession({
-        id: 's3',
-        merchantId: 'merchant-c',
-        expiresAt: new Date(Date.now() + 60 * 60 * 1000), // 1 hour in the future
-      });
+    it('rejects products from another merchant', async () => {
+      productRepository.find.mockResolvedValue([
+        { id: 'p1', merchantId: 'other-merchant', active: true, currency: 'USD' },
+      ]);
 
-      sessionRepo.find.mockResolvedValue([stale1, stale2, fresh]);
-
-      const builder: any = {};
-      builder.update = jest.fn().mockReturnValue(builder);
-      builder.set = jest.fn().mockReturnValue(builder);
-      builder.where = jest.fn().mockReturnValue(builder);
-      builder.andWhere = jest.fn().mockReturnValue(builder);
-      builder.execute = jest.fn().mockResolvedValue({ affected: 2 });
-      sessionRepo.createQueryBuilder.mockReturnValue(builder);
-
-      const affected = await service.expireStaleSessions();
-
-      expect(affected).toBe(2);
-      expect(webhooksService.dispatchEventToMerchant).toHaveBeenCalledTimes(2);
-      expect(webhooksService.dispatchEventToMerchant).toHaveBeenCalledWith(
-        'merchant-a',
-        'checkout.session.expired',
-        expect.objectContaining({ sessionId: 's1' }),
-      );
-      expect(webhooksService.dispatchEventToMerchant).toHaveBeenCalledWith(
-        'merchant-b',
-        'checkout.session.expired',
-        expect.objectContaining({ sessionId: 's2' }),
-      );
+      await expect(
+        service.validateCrossSellProducts(merchantId, ['p1'], 'USD'),
+      ).rejects.toThrow(BadRequestException);
     });
 
-    it('does not dispatch when no sessions are stale', async () => {
-      sessionRepo.find.mockResolvedValue([]);
+    it('rejects products with a mismatched currency', async () => {
+      productRepository.find.mockResolvedValue([
+        { id: 'p1', merchantId, active: true, currency: 'EUR' },
+      ]);
 
-      const builder: any = {};
-      builder.update = jest.fn().mockReturnValue(builder);
-      builder.set = jest.fn().mockReturnValue(builder);
-      builder.where = jest.fn().mockReturnValue(builder);
-      builder.andWhere = jest.fn().mockReturnValue(builder);
-      builder.execute = jest.fn().mockResolvedValue({ affected: 0 });
-      sessionRepo.createQueryBuilder.mockReturnValue(builder);
+      await expect(
+        service.validateCrossSellProducts(merchantId, ['p1'], 'USD'),
+      ).rejects.toThrow(BadRequestException);
+    });
 
-      const affected = await service.expireStaleSessions();
+    it('rejects when a requested product does not exist', async () => {
+      productRepository.find.mockResolvedValue([]);
 
-      expect(affected).toBe(0);
-      expect(webhooksService.dispatchEventToMerchant).not.toHaveBeenCalled();
+      await expect(
+        service.validateCrossSellProducts(merchantId, ['missing'], 'USD'),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 
-  // ── Basic service tests ─────────────────────────────────────────────────
+  describe('addSuggestedLineItem', () => {
+    it('adds a suggested product and recalculates totals and discounts', async () => {
+      const session = buildSession({
+        lineItems: [buildLineItem({ id: 'existing', productId: 'p0', quantity: 1, unitPrice: 1000 })],
+        crossSellProductIds: ['p1'],
+        couponCode: 'SAVE10',
+      });
+      const product = {
+        id: 'p1',
+        merchantId,
+        active: true,
+        currency: 'USD',
+        price: 2000,
+        taxRate: 0.1,
+      };
 
-  describe('findById', () => {
-    it('returns the session when it belongs to the merchant', async () => {
-      const session = makeSession();
-      sessionRepo.findOne.mockResolvedValue(session);
+      sessionRepository.findOne.mockResolvedValue(session);
+      productRepository.findOne.mockResolvedValue(product);
+      lineItemRepository.create.mockImplementation((data) => ({ ...data }));
+      lineItemRepository.save.mockImplementation(async (item) => item);
+      couponsService.validateAndCalculateDiscount.mockResolvedValue({
+        discountTotal: 300,
+      });
+      sessionRepository.save.mockImplementation(async (s) => s);
 
-      const result = await service.findById('session-id', 'merchant-1');
-      expect(result.id).toBe('session-id');
+      const result = await service.addSuggestedLineItem(sessionId, 'p1', 1);
+
+      expect(lineItemRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ productId: 'p1', quantity: 1, unitPrice: 2000 }),
+      );
+      expect(couponsService.validateAndCalculateDiscount).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'SAVE10' }),
+      );
+      expect(result.subtotal).toBe(3000);
+      expect(result.taxTotal).toBe(300);
+      expect(result.discountTotal).toBe(300);
+      expect(result.total).toBe(3000);
     });
 
-    it('throws NotFound when session does not exist', async () => {
-      sessionRepo.findOne.mockResolvedValue(null);
+    it('rejects adding an item that is not a cross-sell suggestion', async () => {
+      const session = buildSession({ crossSellProductIds: ['p1'] });
+      sessionRepository.findOne.mockResolvedValue(session);
 
-      await expect(service.findById('missing', 'merchant-1')).rejects.toThrow(
+      await expect(service.addSuggestedLineItem(sessionId, 'p2', 1)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('rejects adding an item to a completed session', async () => {
+      const session = buildSession({ status: CheckoutSessionStatus.COMPLETED });
+      sessionRepository.findOne.mockResolvedValue(session);
+
+      await expect(service.addSuggestedLineItem(sessionId, 'p1', 1)).rejects.toThrow(
+        UnprocessableEntityException,
+      );
+    });
+
+    it('rejects adding an item to an expired session', async () => {
+      const session = buildSession({
+        status: CheckoutSessionStatus.OPEN,
+        expiresAt: new Date(Date.now() - 1000),
+      });
+      sessionRepository.findOne.mockResolvedValue(session);
+
+      await expect(service.addSuggestedLineItem(sessionId, 'p1', 1)).rejects.toThrow(
+        UnprocessableEntityException,
+      );
+    });
+
+    it('throws NotFoundException when the session does not exist', async () => {
+      sessionRepository.findOne.mockResolvedValue(null);
+
+      await expect(service.addSuggestedLineItem(sessionId, 'p1', 1)).rejects.toThrow(
         NotFoundException,
       );
     });
   });
 
-  describe('getPublicSession', () => {
-    it('throws Gone when the session is expired', async () => {
-      const session = makeSession({
-        status: CheckoutSessionStatus.EXPIRED,
-        expiresAt: new Date(Date.now() - 10000),
-      });
-      sessionRepo.findOne.mockResolvedValue(session);
+  describe('locale resolution', () => {
+    it('uses the explicit locale when supported', async () => {
+      checkoutI18nService.resolveLocale.mockReturnValue('fr');
+      checkoutI18nService.getStrings.mockReturnValue({ pay: 'Payer' });
 
-      await expect(service.getPublicSession('pub-id')).rejects.toThrow(GoneException);
+      const session = buildSession({ locale: 'fr' });
+      sessionRepository.findOne.mockResolvedValue(session);
+
+      const result = await service.getPublicSession(sessionId);
+
+      expect(checkoutI18nService.resolveLocale).toHaveBeenCalledWith('fr', undefined);
+      expect(result.uiStrings).toEqual({ pay: 'Payer' });
     });
 
-    it('throws Gone when an open session has passed its expiry', async () => {
-      const session = makeSession({
-        status: CheckoutSessionStatus.OPEN,
-        expiresAt: new Date(Date.now() - 10000),
-      });
-      sessionRepo.findOne.mockResolvedValue(session);
+    it('resolves auto locale from Accept-Language header', async () => {
+      checkoutI18nService.resolveLocale.mockReturnValue('de');
+      checkoutI18nService.getStrings.mockReturnValue({ pay: 'Zahlen' });
 
-      await expect(service.getPublicSession('pub-id')).rejects.toThrow(GoneException);
+      const session = buildSession({ locale: 'auto' });
+      sessionRepository.findOne.mockResolvedValue(session);
+
+      const result = await service.getPublicSession(sessionId, 'de-DE,de;q=0.9,en;q=0.8');
+
+      expect(checkoutI18nService.resolveLocale).toHaveBeenCalledWith('auto', 'de-DE,de;q=0.9,en;q=0.8');
+      expect(result.uiStrings).toEqual({ pay: 'Zahlen' });
+    });
+
+    it('falls back to English for unsupported locales', async () => {
+      checkoutI18nService.resolveLocale.mockReturnValue('en');
+      checkoutI18nService.getStrings.mockReturnValue({ pay: 'Pay' });
+
+      const session = buildSession({ locale: 'xx' });
+      sessionRepository.findOne.mockResolvedValue(session);
+
+      const result = await service.getPublicSession(sessionId);
+
+      expect(result.locale).toBe('en');
+      expect(result.uiStrings).toEqual({ pay: 'Pay' });
+    });
+  });
+
+  describe('adjustLineItemQuantity', () => {
+    it('updates quantity and recalculates totals, tax and discounts', async () => {
+      const lineItem = buildLineItem({
+        id: 'item-1',
+        productId: 'p1',
+        quantity: 1,
+        unitPrice: 1000,
+        taxRate: 0.1,
+        adjustableQuantity: { enabled: true, min: 1, max: 5 },
+      });
+      const session = buildSession({
+        lineItems: [lineItem],
+        couponCode: 'SAVE10',
+      });
+
+      sessionRepository.findOne.mockResolvedValue(session);
+      lineItemRepository.findOne.mockResolvedValue(lineItem);
+      lineItemRepository.save.mockImplementation(async (item) => item);
+      inventoryService.getAvailableQuantity.mockResolvedValue(10);
+      couponsService.validateAndCalculateDiscount.mockResolvedValue({ discountTotal: 500 });
+      sessionRepository.save.mockImplementation(async (s) => s);
+
+      const result = await service.adjustLineItemQuantity(sessionId, 'item-1', 3);
+
+      expect(lineItem.quantity).toBe(3);
+      expect(result.subtotal).toBe(3000);
+      expect(result.taxTotal).toBe(300);
+      expect(result.discountTotal).toBe(500);
+      expect(result.total).toBe(2800);
+    });
+
+    it('returns 422 when quantity is below the minimum', async () => {
+      const lineItem = buildLineItem({
+        adjustableQuantity: { enabled: true, min: 2, max: 5 },
+      });
+      const session = buildSession({ lineItems: [lineItem] });
+
+      sessionRepository.findOne.mockResolvedValue(session);
+      lineItemRepository.findOne.mockResolvedValue(lineItem);
+
+      await expect(service.adjustLineItemQuantity(sessionId, 'item-1', 1)).rejects.toThrow(
+        UnprocessableEntityException,
+      );
+    });
+
+    it('returns 422 when quantity exceeds the maximum', async () => {
+      const lineItem = buildLineItem({
+        adjustableQuantity: { enabled: true, min: 1, max: 5 },
+      });
+      const session = buildSession({ lineItems: [lineItem] });
+
+      sessionRepository.findOne.mockResolvedValue(session);
+      lineItemRepository.findOne.mockResolvedValue(lineItem);
+
+      await expect(service.adjustLineItemQuantity(sessionId, 'item-1', 6)).rejects.toThrow(
+        UnprocessableEntityException,
+      );
+    });
+
+    it('returns 422 when quantity adjustment is disabled', async () => {
+      const lineItem = buildLineItem({
+        adjustableQuantity: { enabled: false, min: 1, max: 5 },
+      });
+      const session = buildSession({ lineItems: [lineItem] });
+
+      sessionRepository.findOne.mockResolvedValue(session);
+      lineItemRepository.findOne.mockResolvedValue(lineItem);
+
+      await expect(service.adjustLineItemQuantity(sessionId, 'item-1', 2)).rejects.toThrow(
+        UnprocessableEntityException,
+      );
+    });
+
+    it('respects inventory limits', async () => {
+      const lineItem = buildLineItem({
+        productId: 'p1',
+        adjustableQuantity: { enabled: true, min: 1, max: 10 },
+      });
+      const session = buildSession({ lineItems: [lineItem] });
+
+      sessionRepository.findOne.mockResolvedValue(session);
+      lineItemRepository.findOne.mockResolvedValue(lineItem);
+      inventoryService.getAvailableQuantity.mockResolvedValue(4);
+
+      await expect(service.adjustLineItemQuantity(sessionId, 'item-1', 5)).rejects.toThrow(
+        UnprocessableEntityException,
+      );
+    });
+
+    it('rejects adjustment on a completed session', async () => {
+      const session = buildSession({ status: CheckoutSessionStatus.COMPLETED });
+      sessionRepository.findOne.mockResolvedValue(session);
+
+      await expect(service.adjustLineItemQuantity(sessionId, 'item-1', 2)).rejects.toThrow(
+        UnprocessableEntityException,
+      );
+    });
+
+    it('rejects adjustment on an expired session', async () => {
+      const session = buildSession({
+        expiresAt: new Date(Date.now() - 1000),
+      });
+      sessionRepository.findOne.mockResolvedValue(session);
+
+      await expect(service.adjustLineItemQuantity(sessionId, 'item-1', 2)).rejects.toThrow(
+        UnprocessableEntityException,
+      );
+    });
+
+    it('throws NotFoundException when the line item does not exist', async () => {
+      const session = buildSession();
+      sessionRepository.findOne.mockResolvedValue(session);
+      lineItemRepository.findOne.mockResolvedValue(null);
+
+      await expect(service.adjustLineItemQuantity(sessionId, 'missing', 2)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 });

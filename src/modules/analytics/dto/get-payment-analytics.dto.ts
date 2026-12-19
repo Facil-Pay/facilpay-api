@@ -13,6 +13,7 @@ export enum AnalyticsGroupBy {
   STATUS = 'status',
   CURRENCY = 'currency',
   PAYMENT_LINK = 'paymentLink',
+  SOURCE = 'source',
 }
 
 export class GetPaymentAnalyticsDto {
@@ -43,10 +44,24 @@ export class GetPaymentAnalyticsDto {
   @IsString()
   currency?: string;
 
-  @ApiPropertyOptional({ enum: AnalyticsGroupBy, description: 'Split each bucket into one series per group' })
+  @ApiPropertyOptional({
+    enum: AnalyticsGroupBy,
+    description:
+      'Split each bucket into one series per group. Use `source` to break down payment link views, completions and revenue by UTM/referral source (links without UTM data are grouped under `direct`).',
+  })
   @IsOptional()
   @IsEnum(AnalyticsGroupBy)
   groupBy?: AnalyticsGroupBy;
+
+  @ApiPropertyOptional({
+    description:
+      'Only include payment link traffic attributed to this source (e.g. `utm_source`, `ref`). Links without UTM data are grouped under `direct`.',
+    example: 'twitter',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
+  @IsString()
+  source?: string;
 
   @ApiPropertyOptional({
     description: 'IANA timezone for bucket boundaries. Defaults to the merchant timezone setting, then UTC.',

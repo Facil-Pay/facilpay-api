@@ -20,13 +20,15 @@ Request body:
   "expiresAt": "2026-12-31T23:59:59Z",
   "maxCompletions": 1,
   "successUrl": "https://merchant.example.com/paid?payment_id={PAYMENT_ID}",
-  "cancelUrl": "https://merchant.example.com/cancelled"
+  "cancelUrl": "https://merchant.example.com/cancelled",
+  "locale": "auto"
 }
 ```
 
 - `amount` and `currency` are required.
 - `description`, `expiresAt`, and `maxCompletions` are optional. Set `maxCompletions` to `1` for a single-use link; the link deactivates after that many successful payments.
 - `successUrl` and `cancelUrl` are optional HTTPS URLs (maximum 2048 characters). Local/private IP destinations and URL credentials are rejected.
+- `locale` is optional and controls the language of the hosted checkout text for this link. Use `auto` to detect the buyer's language from the `Accept-Language` header, or an explicit locale code (e.g. `en`, `es`, `fr`). Unsupported locales fall back to English. The same parameter is accepted on checkout sessions.
 - Use `{PAYMENT_ID}` in `successUrl` where the completed payment ID should be inserted. The payment response returns the URL with the placeholder replaced.
 - A unique 32-character hex `token` is generated server-side and returned in the response; it forms the public URL segment (e.g. `/v1/payment-links/:token`).
 
@@ -69,9 +71,11 @@ Response:
 **Public endpoint — no authentication required.** Used by the checkout page to resolve a shareable link.
 
 - Increments the link's `views` counter by 1 on every call, including repeat visits.
+- Captures attribution query parameters on the view: `utm_source`, `utm_medium`, `utm_campaign`, and `ref`. Values are trimmed and length-limited before being stored. Views without any of these parameters are grouped under `direct`.
 - Returns `404 Not Found` if the token doesn't match any link.
 - Returns `410 Gone` if the link has been deactivated (`isActive: false`), has passed its `expiresAt`, or has reached its `maxCompletions`.
 - Includes configured `successUrl` and `cancelUrl` values in the public link response.
+- Includes translated hosted checkout UI strings in the response, selected from the link's `locale` (or the `locale` query parameter when supplied). `auto` resolves the language from the `Accept-Language` header; unsupported locales fall back to English.
 - Redeem with `couponCode` to receive a `couponPreview` containing the discount and final amount. Include the same code and `paymentLinkId` in payment creation; the API recalculates the discount and reserves limited redemptions transactionally.
 
 ### `PATCH /v1/payment-links/:id`
@@ -86,6 +90,7 @@ Editable fields (all optional — only the fields present in the body are change
 - `expiresAt`
 - `successUrl`
 - `cancelUrl`
+- `locale`
 
 Returns `404 Not Found` if the link doesn't exist.
 
@@ -96,3 +101,22 @@ Deactivates a payment link. Requires a valid Bearer token, and the link must bel
 This sets `isActive: false` rather than deleting the row — the link's history (`views`, `completions`) is preserved, and any subsequent `GET /v1/payment-links/:token` request against it will return `410 Gone`.
 
 Returns `204 No Content` on success, `404 Not Found` if the link doesn't exist.
+
+## Attribution and analytics
+
+When a link is viewed or completed, the following query parameters are captured and stored with the event:
+
+| Parameter      | Description                                  |
+| -------------- | -------------------------------------------- |
+| `utm_source`   | Traffic source (e.g. `newsletter`, `twitter`) |
+| `utm_medium`   | Marketing medium (e.g. `email`, `cpc`)        |
+| `utm_campaign` | Campaign name                                 |
+| `ref`          | Referral identifier                           |
+
+Values are trimmed and length-limited. Events without any attribution data are grouped under the `direct` source.
+
+Payment link analytics include a breakdown by source, returning `views`, `completions`, and `revenue` for each source (including `direct`).
+
+## Localisation
+
+Hosted checkout text is localised using the `locale` set on the payment link or checkout session, or the `locale` query parameter on the public link endpoint. Supported locales match the email i18n bundles; unsupported locales fall back to English. `auto` selects the locale from the request's `Accept-Language` header.

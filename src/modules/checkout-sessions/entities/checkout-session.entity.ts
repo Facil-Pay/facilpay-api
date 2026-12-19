@@ -13,12 +13,19 @@ export enum CheckoutSessionStatus {
   EXPIRED = 'EXPIRED',
 }
 
+export type AdjustableQuantity = {
+  enabled: boolean;
+  min?: number;
+  max?: number;
+};
+
 export type LineItem = {
   productId?: string | null;
   name: string;
   description?: string;
   quantity: number;
   unitAmount: number; // In smallest currency unit (e.g., cents)
+  adjustableQuantity?: AdjustableQuantity;
 };
 
 export type ConsentCollection = {
@@ -41,6 +48,14 @@ export class CheckoutSession {
 
   @Column('jsonb', { default: [] })
   lineItems: LineItem[];
+
+  /** Product IDs suggested as cross-sell add-ons at checkout. */
+  @Column('jsonb', { default: [] })
+  crossSellProductIds: string[];
+
+  /** Locale for hosted checkout UI strings; 'auto' uses Accept-Language. */
+  @Column({ type: 'varchar', length: 16, default: 'en' })
+  locale: string;
 
   @Column({ length: 3 })
   currency: string;

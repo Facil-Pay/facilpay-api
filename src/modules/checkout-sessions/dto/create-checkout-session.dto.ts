@@ -16,9 +16,40 @@ import {
   IsUrl,
   IsEmail,
   Max,
+  IsBoolean,
+  ArrayMaxSize,
+  ArrayUnique,
+  IsIn,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { IsISO4217CurrencyCode } from '../../../common/validators/is-iso4217-currency-code.validator';
+
+export class AdjustableQuantityDto {
+  @ApiProperty({
+    description: 'Whether the buyer can adjust the quantity of this line item',
+    example: true,
+  })
+  @IsBoolean()
+  enabled: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Minimum quantity the buyer can select',
+    example: 1,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  min?: number;
+
+  @ApiPropertyOptional({
+    description: 'Maximum quantity the buyer can select',
+    example: 10,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  max?: number;
+}
 
 export class LineItemDto {
   @ApiPropertyOptional({
@@ -55,6 +86,15 @@ export class LineItemDto {
   @IsPositive()
   @Min(1)
   unitAmount?: number;
+
+  @ApiPropertyOptional({
+    description: 'Quantity adjustment rules for this line item on hosted checkout',
+    type: AdjustableQuantityDto,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AdjustableQuantityDto)
+  adjustableQuantity?: AdjustableQuantityDto;
 }
 
 export class CreateCheckoutSessionDto {
@@ -109,6 +149,61 @@ export class CreateCheckoutSessionDto {
   @Min(5)
   @Max(1440) // Max 24 hours
   expiresInMinutes?: number;
+
+  @ApiPropertyOptional({
+    description: 'Product IDs to suggest as cross-sell items at checkout',
+    type: [String],
+    example: ['123e4567-e89b-12d3-a456-426614174000'],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ArrayUnique()
+  @IsString({ each: true })
+  crossSellProductIds?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Locale for hosted checkout UI strings. Use "auto" to detect from Accept-Language.',
+    example: 'en',
+    default: 'en',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  @IsIn(['auto', 'en', 'es', 'fr', 'de', 'pt', 'it', 'nl', 'ja', 'zh'])
+  locale?: string;
+}
+
+export class AddCheckoutLineItemDto {
+  @ApiProperty({
+    description: 'Product ID to add to the checkout session',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  @IsString()
+  @IsNotEmpty()
+  productId: string;
+
+  @ApiPropertyOptional({
+    description: 'Quantity to add. Defaults to 1.',
+    example: 1,
+    default: 1,
+  })
+  @IsOptional()
+  @IsInt()
+  @IsPositive()
+  @Min(1)
+  quantity?: number;
+}
+
+export class UpdateLineItemQuantityDto {
+  @ApiProperty({
+    description: 'New quantity for the line item',
+    example: 3,
+  })
+  @IsInt()
+  @IsPositive()
+  @Min(1)
+  quantity: number;
 }
 
 export class ApplyCheckoutCouponDto {
@@ -177,4 +272,28 @@ export class PublicCheckoutSessionDto {
 
   @ApiProperty({ description: 'Cancel URL' })
   cancelUrl: string;
+
+  @ApiProperty({
+    description: 'Suggested cross-sell products with prices',
+    type: [Object],
+    required: false,
+  })
+  crossSellProducts?: Array<{
+    id: string;
+    name: string;
+    description?: string | null;
+    unitAmount: number;
+    currency: string;
+    imageUrl?: string | null;
+  }>;
+
+  @ApiProperty({ description: 'Resolved locale for hosted checkout UI strings', example: 'en' })
+  locale: string;
+
+  @ApiProperty({
+    description: 'Translated hosted checkout UI strings',
+    type: Object,
+    example: { payNow: 'Pay now', total: 'Total' },
+  })
+  uiStrings: Record<string, string>;
 }

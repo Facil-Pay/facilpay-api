@@ -25,9 +25,11 @@ import {
 } from '@nestjs/swagger';
 import { CheckoutSessionsService } from './checkout-sessions.service';
 import {
+  AddCheckoutLineItemDto,
   ApplyCheckoutCouponDto,
   CompleteCheckoutSessionDto,
   CreateCheckoutSessionDto,
+  UpdateLineItemQuantityDto,
 } from './dto/create-checkout-session.dto';
 import { CheckoutSession } from './entities/checkout-session.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -57,6 +59,8 @@ export class CheckoutSessionsController {
         publicId: 'abc123def456',
         merchantId: 'abc123-merchant-uuid',
         lineItems: [{ name: 'Product 1', quantity: 2, unitAmount: 1000 }],
+        crossSellProductIds: ['123e4567-e89b-12d3-a456-426614174001'],
+        locale: 'auto',
         currency: 'USD',
         total: 2000,
         successUrl: 'https://example.com/success',
@@ -156,7 +160,30 @@ export class CheckoutSessionsPublicController {
         merchantDisplayName: 'My Store',
         merchantLogo: 'https://storage.example.com/logo.png',
         primaryColor: '#1a1a2e',
-        lineItems: [{ name: 'Product 1', quantity: 2, unitAmount: 1000 }],
+        lineItems: [
+          {
+            id: '123e4567-e89b-12d3-a456-426614174002',
+            name: 'Product 1',
+            quantity: 2,
+            unitAmount: 1000,
+            adjustableQuantity: { enabled: true, min: 1, max: 10 },
+          },
+        ],
+        crossSellProducts: [
+          {
+            id: '123e4567-e89b-12d3-a456-426614174001',
+            name: 'Related Product',
+            unitAmount: 1500,
+            unitAmountFormatted: 'USD 15.00',
+            currency: 'USD',
+          },
+        ],
+        locale: 'en',
+        uiStrings: {
+          payNow: 'Pay now',
+          total: 'Total',
+          applyCoupon: 'Apply coupon',
+        },
         subtotalFormatted: 'USD 20.00',
         discountFormatted: 'USD 2.00',
         couponCode: 'SPRING10',
@@ -177,7 +204,8 @@ export class CheckoutSessionsPublicController {
   async getPublic(
     @Param('publicId') publicId: string,
   ): Promise<object> {
-    const { session, branding } = await this.service.getPublicSession(publicId);
+    const { session, branding, crossSellProducts, locale, uiStrings } =
+      await this.service.getPublicSession(publicId);
 
     const isExpired = session.status === 'EXPIRED' || 
                       (session.status === 'OPEN' && new Date() > session.expiresAt);
@@ -187,6 +215,9 @@ export class CheckoutSessionsPublicController {
       merchantLogo: branding.logo,
       primaryColor: branding.primaryColor,
       lineItems: session.lineItems,
+      crossSellProducts,
+      locale,
+      uiStrings,
       ...this.formatAmounts(session),
       status: session.status,
       isExpired,
