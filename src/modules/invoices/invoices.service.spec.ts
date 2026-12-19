@@ -45,13 +45,19 @@ describe('InvoicesService', () => {
     webhooksService = { dispatchEventToMerchant: jest.fn().mockResolvedValue(undefined) };
     service = new InvoicesService(
       repository,
-      {} as any, // dataSource
+      {} as any, // sequence repository
+      { findOne: jest.fn().mockResolvedValue(null) } as any,
+      {
+        transaction: async fn => fn({ findOne: async () => makeInvoice(), delete: jest.fn(), save: async value => value }),
+        getRepository: () => ({ find: async () => [] }),
+      } as any,
       {} as any, // productsService
       emailNotificationService,
       paymentsService,
       configService,
       webhooksService,
     );
+    jest.spyOn(service as any, 'assignFinalInvoiceNumber').mockResolvedValue(undefined);
   });
 
   it('rejects editing invoices that have left DRAFT', async () => {
@@ -392,7 +398,7 @@ describe('InvoicesService', () => {
     it('includes line items and formatted invoice number in the payload', async () => {
       const invoice = makeInvoice({
         number: 42,
-        status: InvoiceStatus.OPEN,
+        status: InvoiceStatus.DRAFT,
         lineItems: [
           { description: 'Consulting', quantity: '2', unitPrice: '50.00', amount: '100.00', productId: null } as any,
         ],

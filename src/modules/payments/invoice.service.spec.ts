@@ -46,6 +46,7 @@ describe('InvoiceService', () => {
         {
           provide: getRepositoryToken(Payment),
           useValue: {
+            manager: { getRepository: () => ({ findOne: jest.fn().mockResolvedValue(null), findOneBy: jest.fn().mockResolvedValue(null) }) },
             findOneBy: jest.fn(),
             save: jest.fn(),
           },

@@ -44,3 +44,10 @@ Statuses are `DRAFT`, `OPEN`, `PAID`, `VOID`, `OVERDUE`, and `UNCOLLECTIBLE`. An
 - `invoice.voided` — invoice has been voided
 - `invoice.marked_uncollectible` — invoice has been marked as uncollectible
 - `invoice.paid` — invoice has been paid
+## Attachments, purchase orders and custom fields
+
+Create and draft-update requests accept `poNumber` (up to 100 characters) and `customFields` (up to 10 label/value pairs; labels 1–100 characters, values up to 500). Duplicated invoices retain these fields. PDFs and the public invoice response include them. `GET /v1/invoices?poNumber=PO-123` filters by exact PO number; `search` searches PO numbers and custom field labels/values.
+
+`POST /v1/invoices/:id/attachments` accepts multipart form data with one `file`. Only draft invoices owned by the authenticated merchant accept uploads. PDF, PNG and JPEG signatures are checked from content; filenames and declared MIME types are not trusted. Limits: 5 MiB per file, 10 MiB total per invoice, checked under a row lock. Attachments are stored in the database. Public invoice responses list attachment metadata and token-scoped download URLs at `GET /v1/public/invoices/:token/attachments/:attachmentId`. Sending an invoice includes the files as email attachments. Deleting a draft removes attachment bytes and metadata in the same transaction that voids the draft.
+
+PDFs use the customer’s `metadata.locale`, falling back to the merchant’s `locale`, then English. Supported languages: English, French, Spanish and Portuguese. Dates use UTC; dates, quantities and currencies use locale formatting. Missing labels fall back to English. Merchant-supplied descriptions, custom field labels/values and branding retain their original text.

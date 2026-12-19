@@ -1,3 +1,4 @@
+import type { SendEmailJobData } from './email.processor';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -33,18 +34,44 @@ export class EmailService {
     return `${this.appUrl}/unsubscribe?email=${encoded}`;
   }
 
-  async sendEmail(options: {
+  async sendEmail(options: SendEmailJobData): Promise<void> {
+    const result = await this.emailLogRepo.manager.transaction(async manager => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['customer-email:' + options.to.trim().toLowerCase()]);
+      try {
+        await this.deliverEmail(options, manager.getRepository(EmailLog));
+        return null;
+      } catch (error) {
+        // Commit the failed delivery log before propagating the queue retry error.
+        return { error };
+      }
+    });
+    if (result) throw result.error;
+  }
+
+  private async deliverEmail(options: {
+    attachments?: Array<{ filename: string; contentType: string; content: string; encoding: 'base64' }>;
     to: string;
     subject: string;
     templateName: string;
     templateData: Record<string, any>;
     eventType: EmailEventType;
     recipientRole: string;
+    invoiceId?: string;
     paymentId?: string;
     refundId?: string;
     includeUnsubscribe?: boolean;
     locale?: string | null;
-  }): Promise<void> {
+  }, emailLogRepository: Repository<EmailLog>): Promise<void> {
+    // Queued notifications must not recreate personal email logs after erasure.
+    if (options.paymentId || options.invoiceId) {
+      const erased = await emailLogRepository.manager.query(
+        `SELECT 1 FROM "customers" c WHERE c."erasedAt" IS NOT NULL AND (
+          c."id"::text IN (SELECT "customerId"::text FROM "payments" WHERE "id"::text = $1 AND "customerId" IS NOT NULL)
+          OR c."email" IN (SELECT "customerEmail" FROM "invoices" WHERE "id"::text = $2)
+        ) LIMIT 1`, [options.paymentId ?? null, options.invoiceId ?? null],
+      );
+      if (erased.length) return;
+    }
     const locale = normalizeLocale(options.locale);
     const context: Record<string, any> = {
       ...options.templateData,
@@ -57,7 +84,7 @@ export class EmailService {
       where: { email: options.to.trim().toLowerCase() },
     });
     if (suppressed > 0) {
-      await this.emailLogRepo.save({
+      await emailLogRepository.save({
         eventType: options.eventType,
         recipientEmail: options.to,
         recipientRole: options.recipientRole,
@@ -84,9 +111,10 @@ export class EmailService {
         subject: options.subject,
         template: resolveTemplatePath(options.templateName, locale),
         context,
+        attachments: options.attachments,
       });
 
-      await this.emailLogRepo.save({
+      await emailLogRepository.save({
         eventType: options.eventType,
         recipientEmail: options.to,
         recipientRole: options.recipientRole,
@@ -105,7 +133,7 @@ export class EmailService {
     } catch (error: any) {
       const errorMsg = error instanceof Error ? error.message : String(error);
 
-      await this.emailLogRepo.save({
+      await emailLogRepository.save({
         eventType: options.eventType,
         recipientEmail: options.to,
         recipientRole: options.recipientRole,

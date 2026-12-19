@@ -26,6 +26,12 @@ export class Invoice {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  poNumber: string | null;
+
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  customFields: Array<{ label: string; value: string }>;
+
   @Column({ type: 'integer' })
   number: number;
 

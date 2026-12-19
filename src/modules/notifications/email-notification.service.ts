@@ -603,14 +603,19 @@ export class EmailNotificationService {
       currency: string;
       dueDate: string;
       payUrl: string;
+      invoiceId?: string;
+      attachments?: SendEmailJobData['attachments'];
     },
   ): Promise<void> {
+    const { attachments, invoiceId, ...templateData } = data;
     await this.enqueue({
       to,
       subject: `Invoice ${data.invoiceNumber} from FacilPay`,
+      invoiceId,
+      attachments,
       templateName: 'invoice-created',
       templateData: {
-        ...data,
+        ...templateData,
         dueDate: formatDate(new Date(data.dueDate)),
         formattedAmount: formatMoney(data.amount, data.currency),
       },

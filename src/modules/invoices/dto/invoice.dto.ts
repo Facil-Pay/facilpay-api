@@ -1,5 +1,7 @@
 import {
   ArrayMinSize,
+  ArrayMaxSize,
+  IsNotEmpty,
   IsArray,
   IsEmail,
   IsISO8601,
@@ -53,7 +55,48 @@ export class InvoiceLineItemDto {
   unitPrice?: number;
 }
 
+export class InvoiceCustomFieldDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  @ApiProperty({ maxLength: 100 })
+  label: string;
+
+  @IsString()
+  @MaxLength(500)
+  @ApiProperty({ maxLength: 500 })
+  value: string;
+}
+
+export class InvoiceListDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @ApiPropertyOptional({ maxLength: 100, description: 'Exact purchase order number' })
+  poNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  @ApiPropertyOptional({ description: 'Search PO number and custom field labels/values' })
+  search?: string;
+}
+
 export class CreateInvoiceDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @ApiPropertyOptional({ maxLength: 100 })
+  poNumber?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => InvoiceCustomFieldDto)
+  @ApiPropertyOptional({ type: [InvoiceCustomFieldDto], maxItems: 10 })
+  customFields?: InvoiceCustomFieldDto[];
+
   @IsEmail()
   @ApiProperty({ example: 'billing@example.com' })
   customerEmail: string;
