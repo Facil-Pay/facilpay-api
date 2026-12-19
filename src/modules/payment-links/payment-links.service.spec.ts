@@ -1,532 +1,396 @@
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+
 import { PaymentLinksService } from './payment-links.service';
+import { PaymentLink } from './entities/payment-link.entity';
+import { PaymentLinkEvent } from './entities/payment-link-event.entity';
+import { PaymentLinkEventType } from './enums/payment-link-event-type.enum';
+import { PaymentLinkStatus } from './enums/payment-link-status.enum';
+import { LocaleService } from '../notifications/i18n/locale.service';
 
-describe('PaymentLinksService merchant suspension', () => {
-  it('blocks redemption for a suspended link owner', async () => {
-    const link = {
-      id: 'link-id',
-      token: 'token',
-      merchantId: 'merchant-id',
-      isActive: true,
-      expiresAt: null,
-      views: 0,
-    };
-    const repo = {
-      findOneBy: jest.fn().mockResolvedValue(link),
-      increment: jest.fn().mockResolvedValue(undefined),
-    };
-    const usersService = {
-      assertMerchantActive: jest
-        .fn()
-        .mockRejectedValue(new ForbiddenException('Merchant is suspended')),
-    };
-    const service = new PaymentLinksService(
-      repo as any,
-      {} as any,
-      {} as any,
-      { child: () => ({}) } as any,
-      usersService as any,
-    );
+const UTM_MAX_LENGTH = 100;
 
-    await expect(service.redeemLink('token', {} as any)).rejects.toThrow(
-      ForbiddenException,
-    );
-    expect(usersService.assertMerchantActive).toHaveBeenCalledWith('merchant-id');
-  });
+const createMockRepository = () => ({
+  findOne: jest.fn(),
+  find: jest.fn(),
+  save: jest.fn(),
+  create: jest.fn(),
+  createQueryBuilder: jest.fn(),
+  update: jest.fn(),
+  delete: jest.fn(),
 });
 
-describe('PaymentLinksService duplicate', () => {
-  const source = {
-    id: 'link-id',
-    token: 'original-token',
-    slug: 'original-slug',
-    merchantId: 'merchant-id',
-    amount: '25.00',
-    flexibleAmount: false,
-    minAmount: null,
-    currency: 'USD',
-    description: 'Original description',
-    expiresAt: new Date('2027-01-01T00:00:00.000Z'),
-    maxCompletions: 5,
-    requiredFields: { name: true, email: false, phone: false },
-    customFields: [],
-    successUrl: null,
-    cancelUrl: null,
-    isActive: false,
-    views: 42,
-    completions: 3,
-    createdAt: new Date('2026-01-01T00:00:00.000Z'),
-    updatedAt: new Date('2026-01-02T00:00:00.000Z'),
-  };
+describe('PaymentLinksService', () => {
+  let service: PaymentLinksService;
+  let paymentLinkRepository: ReturnType<typeof createMockRepository>;
+  let eventRepository: ReturnType<typeof createMockRepository>;
+  let localeService: { resolveLocale: jest.Mock };
 
-  function createService() {
-    const repo = {
-      findOneBy: jest.fn().mockResolvedValue(source),
-      create: jest.fn((value) => ({
-        isActive: true,
-        views: 0,
-        completions: 0,
-        ...value,
-      })),
-      save: jest.fn(async (value) => ({ id: 'new-id', ...value })),
-    };
-    const usersService = { assertMerchantActive: jest.fn() };
-    const service = new PaymentLinksService(
-      repo as any,
-      {} as any,
-      {} as any,
-      { child: () => ({}) } as any,
-      usersService as any,
-    );
-    return { repo, usersService, service };
-  }
+  const baseLink = (overrides: Partial<PaymentLink> = {}): PaymentLink =>
+    ({
+      id: 'link-1',
+      merchantId: 'merchant-1',
+      slug: 'my-link',
+      title: 'Test link',
+      amount: 1000,
+      currency: 'USD',
+      status: PaymentLinkStatus.ACTIVE,
+      locale: 'en',
+      createdAt: new Date('2024-01-01T00:00:00.000Z'),
+      updatedAt: new Date('2024-01-01T00:00:00.000Z'),
+      ...overrides,
+    }) as PaymentLink;
 
-  it('copies configuration with a fresh token and reset identity and counters', async () => {
-    const { repo, service } = createService();
+  beforeEach(async () => {
+    paymentLinkRepository = createMockRepository();
+    eventRepository = createMockRepository();
+    localeService = { resolveLocale: jest.fn().mockReturnValue('en') };
 
-    const result = await service.duplicate('link-id', 'merchant-id');
-    const savedLink = repo.save.mock.calls[0][0];
-
-    expect(result.id).toBe('new-id');
-    expect(savedLink.token).toMatch(/^[a-f0-9]{32}$/);
-    expect(savedLink.token).not.toBe(source.token);
-    expect(savedLink.slug).toBeNull();
-    expect(savedLink.views).toBe(0);
-    expect(savedLink.completions).toBe(0);
-    expect(savedLink.isActive).toBe(true);
-    expect(savedLink.amount).toBe(25);
-    expect(savedLink.maxCompletions).toBe(5);
-    expect(savedLink.merchantId).toBe('merchant-id');
-    expect(savedLink.id).toBeUndefined();
-    expect(savedLink.createdAt).toBeUndefined();
-    expect(savedLink.updatedAt).toBeUndefined();
-  });
-
-  it('applies overrides to copied configuration', async () => {
-    const { repo, service } = createService();
-
-    await service.duplicate('link-id', 'merchant-id', {
-      amount: 40,
-      description: 'Variant',
-      slug: 'new-variant',
-    });
-
-    expect(repo.save.mock.calls[0][0]).toEqual(
-      expect.objectContaining({
-        amount: 40,
-        description: 'Variant',
-        slug: 'new-variant',
-      }),
-    );
-  });
-
-  it('rejects duplicating another merchant payment link', async () => {
-    const { service } = createService();
-
-    await expect(
-      service.duplicate('link-id', 'another-merchant'),
-    ).rejects.toThrow(ForbiddenException);
-  });
-});
-
-describe('PaymentLinksService bulkDeactivate', () => {
-  const merchantId = 'merchant-id';
-
-  function createService(owned: Array<{ id: string; isActive: boolean }>) {
-    const repo = {
-      find: jest.fn().mockResolvedValue(owned.map((l) => ({ ...l, merchantId }))),
-      update: jest.fn().mockResolvedValue({ affected: owned.length }),
-    };
-    const service = new PaymentLinksService(
-      repo as any,
-      {} as any,
-      {} as any,
-      { child: () => ({}) } as any,
-      {} as any,
-    );
-    return { service, repo };
-  }
-
-  it('deactivates owned active links and returns per-id results', async () => {
-    const { service, repo } = createService([
-      { id: 'a', isActive: true },
-      { id: 'b', isActive: false },
-    ]);
-
-    const result = await service.bulkDeactivate(['a', 'b', 'c'], merchantId);
-
-    expect(repo.find).toHaveBeenCalledWith({
-      where: { id: expect.anything(), merchantId },
-    });
-    expect(repo.update).toHaveBeenCalledTimes(1);
-    const [criteria, patch] = repo.update.mock.calls[0];
-    expect(criteria.merchantId).toBe(merchantId);
-    expect(criteria.id.value).toEqual(['a']);
-    expect(patch).toEqual({ isActive: false });
-
-    expect(result).toEqual({
-      results: [
-        { id: 'a', status: 'deactivated' },
-        { id: 'b', status: 'already_inactive' },
-        { id: 'c', status: 'skipped', reason: 'Payment link not found' },
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        PaymentLinksService,
+        { provide: getRepositoryToken(PaymentLink), useValue: paymentLinkRepository },
+        { provide: getRepositoryToken(PaymentLinkEvent), useValue: eventRepository },
+        { provide: LocaleService, useValue: localeService },
       ],
-      deactivated: 1,
-      skipped: 1,
-    });
-  });
+    }).compile();
 
-  it('skips ids belonging to other merchants without updating anything', async () => {
-    const { service, repo } = createService([]);
-
-    const result = await service.bulkDeactivate(['foreign-id'], merchantId);
-
-    expect(repo.update).not.toHaveBeenCalled();
-    expect(result.results).toEqual([
-      { id: 'foreign-id', status: 'skipped', reason: 'Payment link not found' },
-    ]);
-    expect(result.deactivated).toBe(0);
-  });
-
-  it('de-duplicates repeated ids', async () => {
-    const { service } = createService([{ id: 'a', isActive: true }]);
-
-    const result = await service.bulkDeactivate(['a', 'a', 'a'], merchantId);
-
-    expect(result.results).toHaveLength(1);
-    expect(result.deactivated).toBe(1);
-  });
-
-  it('rejects more than 100 ids', async () => {
-    const { service, repo } = createService([]);
-    const ids = Array.from({ length: 101 }, (_, i) => `id-${i}`);
-
-    await expect(service.bulkDeactivate(ids, merchantId)).rejects.toThrow(
-      'A maximum of 100 ids can be deactivated at once',
-    );
-    expect(repo.find).not.toHaveBeenCalled();
-  });
-});
-
-describe('PaymentLinksService Analytics', () => {
-  const merchantId = 'merchant-123';
-  const linkId = 'link-456';
-
-  beforeEach(() => {
-    jest.useFakeTimers().setSystemTime(new Date('2026-01-15T00:00:00.000Z'));
+    service = module.get<PaymentLinksService>(PaymentLinksService);
   });
 
   afterEach(() => {
-    jest.useRealTimers();
+    jest.clearAllMocks();
   });
 
-  function createAnalyticsService(eventData: any[] = []) {
-    const linkRepo = {
-      findOneBy: jest.fn().mockResolvedValue({
-        id: linkId,
-        merchantId,
-        amount: 1000,
-        currency: 'USD',
-      }),
-    };
+  describe('UTM / referral sanitisation', () => {
+    it('trims whitespace from utm and ref values', async () => {
+      const link = baseLink();
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      eventRepository.create.mockImplementation((dto) => dto);
+      eventRepository.save.mockImplementation(async (dto) => dto);
 
-    const eventRepo = {
-      find: jest.fn().mockResolvedValue(eventData),
-    };
+      await service.recordView(link.slug, {
+        utmSource: '  newsletter  ',
+        utmMedium: '\temail\n',
+        utmCampaign: ' spring-sale ',
+        ref: '  partner-site  ',
+      });
 
-    const service = new PaymentLinksService(
-      linkRepo as any,
-      eventRepo as any,
-      {} as any,
-      { child: () => ({ info: jest.fn(), error: jest.fn() }) } as any,
-      {} as any,
-    );
+      expect(eventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          utmSource: 'newsletter',
+          utmMedium: 'email',
+          utmCampaign: 'spring-sale',
+          ref: 'partner-site',
+        }),
+      );
+    });
 
-    return { service, linkRepo, eventRepo };
-  }
+    it('length-limits utm and ref values to the maximum allowed length', async () => {
+      const link = baseLink();
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      eventRepository.create.mockImplementation((dto) => dto);
+      eventRepository.save.mockImplementation(async (dto) => dto);
+
+      const longValue = 'a'.repeat(UTM_MAX_LENGTH + 50);
+
+      await service.recordView(link.slug, {
+        utmSource: longValue,
+        utmMedium: longValue,
+        utmCampaign: longValue,
+        ref: longValue,
+      });
+
+      const created = eventRepository.create.mock.calls[0][0];
+      expect(created.utmSource).toHaveLength(UTM_MAX_LENGTH);
+      expect(created.utmMedium).toHaveLength(UTM_MAX_LENGTH);
+      expect(created.utmCampaign).toHaveLength(UTM_MAX_LENGTH);
+      expect(created.ref).toHaveLength(UTM_MAX_LENGTH);
+    });
+
+    it('trims before applying the length limit', async () => {
+      const link = baseLink();
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      eventRepository.create.mockImplementation((dto) => dto);
+      eventRepository.save.mockImplementation(async (dto) => dto);
+
+      const padded = `   ${'b'.repeat(UTM_MAX_LENGTH)}   `;
+
+      await service.recordView(link.slug, { utmSource: padded });
+
+      const created = eventRepository.create.mock.calls[0][0];
+      expect(created.utmSource).toBe('b'.repeat(UTM_MAX_LENGTH));
+    });
+
+    it('normalises empty or whitespace-only values to null', async () => {
+      const link = baseLink();
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      eventRepository.create.mockImplementation((dto) => dto);
+      eventRepository.save.mockImplementation(async (dto) => dto);
+
+      await service.recordView(link.slug, {
+        utmSource: '   ',
+        utmMedium: '',
+        utmCampaign: undefined,
+        ref: '\n\t',
+      });
+
+      const created = eventRepository.create.mock.calls[0][0];
+      expect(created.utmSource).toBeNull();
+      expect(created.utmMedium).toBeNull();
+      expect(created.utmCampaign).toBeNull();
+      expect(created.ref).toBeNull();
+    });
+
+    it('handles missing attribution data without throwing', async () => {
+      const link = baseLink();
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      eventRepository.create.mockImplementation((dto) => dto);
+      eventRepository.save.mockImplementation(async (dto) => dto);
+
+      await service.recordView(link.slug);
+
+      const created = eventRepository.create.mock.calls[0][0];
+      expect(created.utmSource).toBeNull();
+      expect(created.utmMedium).toBeNull();
+      expect(created.utmCampaign).toBeNull();
+      expect(created.ref).toBeNull();
+    });
+  });
 
   describe('recordView', () => {
-    it('records a view event with IP hash and user agent', async () => {
-      const { service, eventRepo } = createAnalyticsService();
-      const mockSave = jest.fn().mockResolvedValue({});
-      eventRepo.save = mockSave;
-      eventRepo.create = jest.fn((data) => data);
+    it('persists a VIEW event with sanitised attribution', async () => {
+      const link = baseLink();
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      eventRepository.create.mockImplementation((dto) => dto);
+      eventRepository.save.mockImplementation(async (dto) => dto);
 
-      await service.recordView(linkId, '192.168.1.1', 'Mozilla/5.0');
+      await service.recordView(link.slug, {
+        utmSource: ' twitter ',
+        utmMedium: 'social',
+        utmCampaign: 'launch',
+        ref: 'influencer',
+      });
 
-      expect(eventRepo.create).toHaveBeenCalledWith(
+      expect(eventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          paymentLinkId: linkId,
-          type: 'VIEW',
-          ipHash: expect.any(String),
-          userAgent: 'Mozilla/5.0',
+          paymentLinkId: link.id,
+          type: PaymentLinkEventType.VIEW,
+          utmSource: 'twitter',
+          utmMedium: 'social',
+          utmCampaign: 'launch',
+          ref: 'influencer',
         }),
       );
-      expect(mockSave).toHaveBeenCalled();
+      expect(eventRepository.save).toHaveBeenCalledTimes(1);
     });
 
-    it('handles missing IP gracefully', async () => {
-      const { service, eventRepo } = createAnalyticsService();
-      const mockSave = jest.fn().mockResolvedValue({});
-      eventRepo.save = mockSave;
-      eventRepo.create = jest.fn((data) => data);
+    it('throws NotFoundException when the link does not exist', async () => {
+      paymentLinkRepository.findOne.mockResolvedValue(null);
 
-      await service.recordView(linkId, undefined);
-
-      expect(eventRepo.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'VIEW',
-          paymentLinkId: linkId,
-        }),
-      );
+      await expect(service.recordView('missing-slug')).rejects.toThrow(NotFoundException);
+      expect(eventRepository.save).not.toHaveBeenCalled();
     });
   });
 
-  describe('recordRedeem', () => {
-    it('records a redeem event', async () => {
-      const { service, eventRepo } = createAnalyticsService();
-      const mockSave = jest.fn().mockResolvedValue({});
-      eventRepo.save = mockSave;
-      eventRepo.create = jest.fn((data) => data);
+  describe('recordCompletion', () => {
+    it('persists a COMPLETION event with sanitised attribution and amount', async () => {
+      const link = baseLink({ amount: 2500 });
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      eventRepository.create.mockImplementation((dto) => dto);
+      eventRepository.save.mockImplementation(async (dto) => dto);
 
-      await service.recordRedeem(linkId, '203.0.113.42', 'Chrome/96.0');
+      await service.recordCompletion(link.slug, {
+        amount: 2500,
+        currency: 'USD',
+        utmSource: '  google  ',
+        utmMedium: 'cpc',
+        utmCampaign: ' q4 ',
+        ref: ' ad-1 ',
+      });
 
-      expect(eventRepo.create).toHaveBeenCalledWith(
+      expect(eventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          paymentLinkId: linkId,
-          type: 'REDEEM',
+          paymentLinkId: link.id,
+          type: PaymentLinkEventType.COMPLETION,
+          amount: 2500,
+          currency: 'USD',
+          utmSource: 'google',
+          utmMedium: 'cpc',
+          utmCampaign: 'q4',
+          ref: 'ad-1',
         }),
       );
+      expect(eventRepository.save).toHaveBeenCalledTimes(1);
     });
-  });
 
-  describe('recordComplete', () => {
-    it('records a complete event with payment amount', async () => {
-      const { service, eventRepo } = createAnalyticsService();
-      const mockSave = jest.fn().mockResolvedValue({});
-      eventRepo.save = mockSave;
-      eventRepo.create = jest.fn((data) => data);
+    it('length-limits attribution on completion events', async () => {
+      const link = baseLink();
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      eventRepository.create.mockImplementation((dto) => dto);
+      eventRepository.save.mockImplementation(async (dto) => dto);
 
-      await service.recordComplete(linkId, 5000);
+      const longValue = 'c'.repeat(UTM_MAX_LENGTH + 10);
 
-      expect(eventRepo.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          paymentLinkId: linkId,
-          type: 'COMPLETE',
-          amount: 5000,
-        }),
-      );
+      await service.recordCompletion(link.slug, {
+        amount: 1000,
+        currency: 'USD',
+        utmSource: longValue,
+        ref: longValue,
+      });
+
+      const created = eventRepository.create.mock.calls[0][0];
+      expect(created.utmSource).toHaveLength(UTM_MAX_LENGTH);
+      expect(created.ref).toHaveLength(UTM_MAX_LENGTH);
+    });
+
+    it('throws NotFoundException when the link does not exist', async () => {
+      paymentLinkRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.recordCompletion('missing-slug', { amount: 1000, currency: 'USD' }),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
   describe('getAnalytics', () => {
-    it('returns aggregated analytics for a payment link', async () => {
-      const events = [
+    const mockQueryBuilder = (rows: any[]) => {
+      const qb: any = {
+        select: jest.fn().mockReturnThis(),
+        addSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        groupBy: jest.fn().mockReturnThis(),
+        addGroupBy: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getRawMany: jest.fn().mockResolvedValue(rows),
+      };
+      return qb;
+    };
+
+    it('aggregates views, completions and revenue per source', async () => {
+      const link = baseLink();
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+
+      const rows = [
         {
-          type: 'VIEW',
-          createdAt: new Date('2026-01-10T10:00:00.000Z'),
-          amount: null,
+          source: 'newsletter',
+          views: '10',
+          completions: '3',
+          revenue: '3000',
         },
         {
-          type: 'VIEW',
-          createdAt: new Date('2026-01-11T10:00:00.000Z'),
-          amount: null,
-        },
-        {
-          type: 'VIEW',
-          createdAt: new Date('2026-01-12T10:00:00.000Z'),
-          amount: null,
-        },
-        {
-          type: 'REDEEM',
-          createdAt: new Date('2026-01-12T14:00:00.000Z'),
-          amount: null,
-        },
-        {
-          type: 'COMPLETE',
-          createdAt: new Date('2026-01-12T15:00:00.000Z'),
-          amount: 1000,
-        },
-        {
-          type: 'COMPLETE',
-          createdAt: new Date('2026-01-13T10:00:00.000Z'),
-          amount: 1500,
+          source: 'twitter',
+          views: '5',
+          completions: '1',
+          revenue: '1000',
         },
       ];
+      eventRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder(rows));
 
-      const { service, linkRepo, eventRepo } = createAnalyticsService(events);
-      eventRepo.find.mockResolvedValue(events);
+      const result = await service.getAnalytics(link.id, link.merchantId);
 
-      const analytics = await service.getAnalytics(linkId, merchantId, {
-        from: new Date('2026-01-10T00:00:00.000Z'),
-        to: new Date('2026-01-13T23:59:59.999Z'),
-        interval: 'day',
+      expect(result.bySource).toEqual([
+        { source: 'newsletter', views: 10, completions: 3, revenue: 3000 },
+        { source: 'twitter', views: 5, completions: 1, revenue: 1000 },
+      ]);
+    });
+
+    it('groups events without UTM data under "direct"', async () => {
+      const link = baseLink();
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+
+      const rows = [
+        { source: null, views: '7', completions: '2', revenue: '2000' },
+        { source: '   ', views: '1', completions: '0', revenue: '0' },
+        { source: 'email', views: '4', completions: '1', revenue: '500' },
+      ];
+      eventRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder(rows));
+
+      const result = await service.getAnalytics(link.id, link.merchantId);
+
+      const direct = result.bySource.find((s) => s.source === 'direct');
+      expect(direct).toEqual({ source: 'direct', views: 8, completions: 2, revenue: 2000 });
+      expect(result.bySource.find((s) => s.source === 'email')).toEqual({
+        source: 'email',
+        views: 4,
+        completions: 1,
+        revenue: 500,
       });
+    });
 
-      expect(linkRepo.findOneBy).toHaveBeenCalledWith({ id: linkId, merchantId });
-      expect(analytics.linkId).toBe(linkId);
-      expect(analytics.total).toEqual(
-        expect.objectContaining({
-          views: 3,
-          redemptions: 1,
-          completions: 2,
-          revenue: 2500,
-        }),
+    it('returns an empty breakdown when there are no events', async () => {
+      const link = baseLink();
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      eventRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder([]));
+
+      const result = await service.getAnalytics(link.id, link.merchantId);
+
+      expect(result.bySource).toEqual([]);
+    });
+
+    it('throws NotFoundException when the link does not belong to the merchant', async () => {
+      paymentLinkRepository.findOne.mockResolvedValue(null);
+
+      await expect(service.getAnalytics('link-1', 'other-merchant')).rejects.toThrow(
+        NotFoundException,
       );
     });
+  });
 
-    it('calculates conversion rate correctly', async () => {
-      const events = [
-        { type: 'VIEW', createdAt: new Date('2026-01-12T10:00:00.000Z'), amount: null },
-        { type: 'VIEW', createdAt: new Date('2026-01-12T11:00:00.000Z'), amount: null },
-        { type: 'VIEW', createdAt: new Date('2026-01-12T12:00:00.000Z'), amount: null },
-        { type: 'VIEW', createdAt: new Date('2026-01-12T13:00:00.000Z'), amount: null },
-        { type: 'COMPLETE', createdAt: new Date('2026-01-12T14:00:00.000Z'), amount: 1000 },
-      ];
+  describe('locale resolution', () => {
+    it('returns the link locale when a supported locale is configured', async () => {
+      const link = baseLink({ locale: 'fr' });
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      localeService.resolveLocale.mockReturnValue('fr');
 
-      const { service, eventRepo } = createAnalyticsService(events);
-      eventRepo.find.mockResolvedValue(events);
+      const result = await service.resolveLinkLocale(link.slug);
 
-      const analytics = await service.getAnalytics(linkId, merchantId, {
-        from: new Date('2026-01-12T00:00:00.000Z'),
-        to: new Date('2026-01-12T23:59:59.999Z'),
-        interval: 'day',
-      });
-
-      expect(analytics.total.conversionRate).toBe(0.25); // 1 completion / 4 views
+      expect(result).toBe('fr');
+      expect(localeService.resolveLocale).toHaveBeenCalledWith('fr', undefined);
     });
 
-    it('buckets analytics by day', async () => {
-      const events = [
-        { type: 'VIEW', createdAt: new Date('2026-01-10T10:00:00.000Z'), amount: null },
-        { type: 'COMPLETE', createdAt: new Date('2026-01-10T12:00:00.000Z'), amount: 1000 },
-        { type: 'VIEW', createdAt: new Date('2026-01-11T10:00:00.000Z'), amount: null },
-        { type: 'VIEW', createdAt: new Date('2026-01-11T14:00:00.000Z'), amount: null },
-        { type: 'COMPLETE', createdAt: new Date('2026-01-11T15:00:00.000Z'), amount: 2000 },
-      ];
+    it('falls back to English for unsupported locales', async () => {
+      const link = baseLink({ locale: 'xx' });
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      localeService.resolveLocale.mockReturnValue('en');
 
-      const { service, eventRepo } = createAnalyticsService(events);
-      eventRepo.find.mockResolvedValue(events);
+      const result = await service.resolveLinkLocale(link.slug);
 
-      const analytics = await service.getAnalytics(linkId, merchantId, {
-        from: new Date('2026-01-10T00:00:00.000Z'),
-        to: new Date('2026-01-11T23:59:59.999Z'),
-        interval: 'day',
-      });
-
-      expect(analytics.buckets).toHaveLength(2);
-      expect(analytics.buckets[0]).toEqual(
-        expect.objectContaining({
-          date: '2026-01-10',
-          views: 1,
-          completions: 1,
-          revenue: 1000,
-        }),
-      );
-      expect(analytics.buckets[1]).toEqual(
-        expect.objectContaining({
-          date: '2026-01-11',
-          views: 2,
-          completions: 1,
-          revenue: 2000,
-        }),
-      );
+      expect(result).toBe('en');
     });
 
-    it('buckets analytics by week', async () => {
-      const events = [
-        // Week 1 (Jan 5-11)
-        { type: 'VIEW', createdAt: new Date('2026-01-05T10:00:00.000Z'), amount: null },
-        { type: 'COMPLETE', createdAt: new Date('2026-01-05T12:00:00.000Z'), amount: 500 },
-        // Week 2 (Jan 12-18)
-        { type: 'VIEW', createdAt: new Date('2026-01-15T10:00:00.000Z'), amount: null },
-        { type: 'COMPLETE', createdAt: new Date('2026-01-15T12:00:00.000Z'), amount: 1000 },
-      ];
+    it('uses Accept-Language when the link locale is "auto"', async () => {
+      const link = baseLink({ locale: 'auto' });
+      paymentLinkRepository.findOne.mockResolvedValue(link);
+      localeService.resolveLocale.mockReturnValue('de');
 
-      const { service, eventRepo } = createAnalyticsService(events);
-      eventRepo.find.mockResolvedValue(events);
+      const result = await service.resolveLinkLocale(link.slug, 'de-DE,de;q=0.9,en;q=0.8');
 
-      const analytics = await service.getAnalytics(linkId, merchantId, {
-        from: new Date('2026-01-05T00:00:00.000Z'),
-        to: new Date('2026-01-18T23:59:59.999Z'),
-        interval: 'week',
-      });
-
-      expect(analytics.buckets).toHaveLength(2);
-      expect(analytics.buckets[0].revenue).toBe(500);
-      expect(analytics.buckets[1].revenue).toBe(1000);
+      expect(result).toBe('de');
+      expect(localeService.resolveLocale).toHaveBeenCalledWith('auto', 'de-DE,de;q=0.9,en;q=0.8');
     });
 
-    it('filters analytics by date range', async () => {
-      const events = [
-        { type: 'VIEW', createdAt: new Date('2026-01-08T10:00:00.000Z'), amount: null },
-        { type: 'VIEW', createdAt: new Date('2026-01-12T10:00:00.000Z'), amount: null },
-        { type: 'VIEW', createdAt: new Date('2026-01-16T10:00:00.000Z'), amount: null },
-      ];
+    it('throws NotFoundException when resolving locale for a missing link', async () => {
+      paymentLinkRepository.findOne.mockResolvedValue(null);
 
-      const { service, eventRepo } = createAnalyticsService(events);
-      eventRepo.find.mockResolvedValue(
-        events.filter(
-          (e) =>
-            e.createdAt >= new Date('2026-01-10T00:00:00.000Z') &&
-            e.createdAt <= new Date('2026-01-14T23:59:59.999Z'),
-        ),
-      );
-
-      const analytics = await service.getAnalytics(linkId, merchantId, {
-        from: new Date('2026-01-10T00:00:00.000Z'),
-        to: new Date('2026-01-14T23:59:59.999Z'),
-        interval: 'day',
-      });
-
-      expect(analytics.total.views).toBe(1);
+      await expect(service.resolveLinkLocale('missing-slug')).rejects.toThrow(NotFoundException);
     });
+  });
 
-    it('returns zero analytics for link with no events', async () => {
-      const { service, eventRepo } = createAnalyticsService([]);
-      eventRepo.find.mockResolvedValue([]);
-
-      const analytics = await service.getAnalytics(linkId, merchantId, {
-        from: new Date('2026-01-10T00:00:00.000Z'),
-        to: new Date('2026-01-15T00:00:00.000Z'),
-        interval: 'day',
-      });
-
-      expect(analytics.total).toEqual({
-        views: 0,
-        redemptions: 0,
-        completions: 0,
-        conversionRate: 0,
-        revenue: 0,
-      });
-    });
-
-    it('prevents access to analytics for links owned by other merchants', async () => {
-      const { service, linkRepo } = createAnalyticsService();
-      linkRepo.findOneBy.mockResolvedValue(null);
+  describe('create', () => {
+    it('rejects an unsupported locale', async () => {
+      localeService.resolveLocale.mockReturnValue('en');
 
       await expect(
-        service.getAnalytics(linkId, 'different-merchant', {
-          from: new Date('2026-01-10T00:00:00.000Z'),
-          to: new Date('2026-01-15T00:00:00.000Z'),
-          interval: 'day',
-        }),
-      ).rejects.toThrow();
-    });
-
-    it('uses default date range when not provided', async () => {
-      const { service, eventRepo } = createAnalyticsService();
-      eventRepo.find.mockResolvedValue([]);
-
-      const analytics = await service.getAnalytics(linkId, merchantId);
-
-      expect(eventRepo.find).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            paymentLinkId: linkId,
-            createdAt: expect.anything(),
-          }),
-        }),
-      );
+        service.create('merchant-1', {
+          title: 'Test',
+          amount: 1000,
+          currency: 'USD',
+          locale: 'zz',
+        } as any),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

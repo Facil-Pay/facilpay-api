@@ -105,4 +105,62 @@ export class ProductsService {
     }
     return product;
   }
+
+  async validateCrossSellProducts(
+    merchantId: string,
+    productIds: string[],
+    currency: string,
+  ): Promise<Product[]> {
+    const uniqueIds = Array.from(new Set(productIds));
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+
+    const products = await this.productRepository.find({
+      where: { id: In(uniqueIds), deletedAt: IsNull() },
+    });
+
+    const byId = new Map(products.map((product) => [product.id, product]));
+    const normalizedCurrency = currency.toUpperCase();
+
+    for (const productId of uniqueIds) {
+      const product = byId.get(productId);
+      if (!product) {
+        throw new NotFoundException(`Product with ID ${productId} not found`);
+      }
+      if (product.merchantId !== merchantId) {
+        throw new BadRequestException(
+          `Product ${productId} does not belong to the merchant`,
+        );
+      }
+      if (!product.isActive) {
+        throw new BadRequestException(
+          `Product ${productId} is archived or inactive`,
+        );
+      }
+      if (product.currency !== normalizedCurrency) {
+        throw new BadRequestException(
+          `Product currency (${product.currency}) does not match currency (${normalizedCurrency})`,
+        );
+      }
+    }
+
+    return uniqueIds.map((productId) => byId.get(productId) as Product);
+  }
+
+  async findByIds(merchantId: string, productIds: string[]): Promise<Product[]> {
+    const uniqueIds = Array.from(new Set(productIds));
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+
+    const products = await this.productRepository.find({
+      where: { id: In(uniqueIds), merchantId, deletedAt: IsNull() },
+    });
+
+    const byId = new Map(products.map((product) => [product.id, product]));
+    return uniqueIds
+      .map((productId) => byId.get(productId))
+      .filter((product): product is Product => product !== undefined);
+  }
 }

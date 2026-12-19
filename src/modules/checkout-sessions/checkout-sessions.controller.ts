@@ -25,8 +25,10 @@ import {
 } from '@nestjs/swagger';
 import { CheckoutSessionsService } from './checkout-sessions.service';
 import {
+  AddCheckoutLineItemDto,
   ApplyCheckoutCouponDto,
   CreateCheckoutSessionDto,
+  UpdateLineItemQuantityDto,
 } from './dto/create-checkout-session.dto';
 import { CheckoutSession } from './entities/checkout-session.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -43,7 +45,10 @@ export class CheckoutSessionsController {
   @ApiBearerAuth('bearer')
   @ApiOperation({
     summary: 'Create a new checkout session',
-    description: 'Creates a one-time checkout session with line items. Returns a publicId for the payer URL.',
+    description:
+      'Creates a one-time checkout session with line items. Returns a publicId for the payer URL. ' +
+      'Optionally accepts `crossSellProductIds` (active products of the same merchant to suggest at checkout) ' +
+      'and `locale` (hosted checkout language; `auto` uses the buyer Accept-Language header, unsupported locales fall back to English).',
   })
   @ApiOkResponse({
     description: 'Checkout session created',
@@ -53,6 +58,8 @@ export class CheckoutSessionsController {
         publicId: 'abc123def456',
         merchantId: 'abc123-merchant-uuid',
         lineItems: [{ name: 'Product 1', quantity: 2, unitAmount: 1000 }],
+        crossSellProductIds: ['123e4567-e89b-12d3-a456-426614174001'],
+        locale: 'auto',
         currency: 'USD',
         total: 2000,
         successUrl: 'https://example.com/success',
@@ -146,7 +153,30 @@ export class CheckoutSessionsPublicController {
         merchantDisplayName: 'My Store',
         merchantLogo: 'https://storage.example.com/logo.png',
         primaryColor: '#1a1a2e',
-        lineItems: [{ name: 'Product 1', quantity: 2, unitAmount: 1000 }],
+        lineItems: [
+          {
+            id: '123e4567-e89b-12d3-a456-426614174002',
+            name: 'Product 1',
+            quantity: 2,
+            unitAmount: 1000,
+            adjustableQuantity: { enabled: true, min: 1, max: 10 },
+          },
+        ],
+        crossSellProducts: [
+          {
+            id: '123e4567-e89b-12d3-a456-426614174001',
+            name: 'Related Product',
+            unitAmount: 1500,
+            unitAmountFormatted: 'USD 15.00',
+            currency: 'USD',
+          },
+        ],
+        locale: 'en',
+        uiStrings: {
+          payNow: 'Pay now',
+          total: 'Total',
+          applyCoupon: 'Apply coupon',
+        },
         subtotalFormatted: 'USD 20.00',
         discountFormatted: 'USD 2.00',
         couponCode: 'SPRING10',
@@ -163,7 +193,8 @@ export class CheckoutSessionsPublicController {
   async getPublic(
     @Param('publicId') publicId: string,
   ): Promise<object> {
-    const { session, branding } = await this.service.getPublicSession(publicId);
+    const { session, branding, crossSellProducts, locale, uiStrings } =
+      await this.service.getPublicSession(publicId);
 
     const isExpired = session.status === 'EXPIRED' || 
                       (session.status === 'OPEN' && new Date() > session.expiresAt);
@@ -173,6 +204,9 @@ export class CheckoutSessionsPublicController {
       merchantLogo: branding.logo,
       primaryColor: branding.primaryColor,
       lineItems: session.lineItems,
+      crossSellProducts,
+      locale,
+      uiStrings,
       ...this.formatAmounts(session),
       status: session.status,
       isExpired,
@@ -213,6 +247,47 @@ export class CheckoutSessionsPublicController {
   @ApiGoneResponse({ description: 'Session has expired' })
   async removeCoupon(@Param('publicId') publicId: string): Promise<object> {
     const session = await this.service.removeCoupon(publicId);
+    return this.formatAmounts(session);
+  }
+
+  @Post(':publicId/line-items')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Add a line item to a checkout session',
+    description:
+      'Adds a product (typically one of the cross-sell suggestions) to an open checkout session and recomputes totals and coupon discounts. No authentication required.',
+  })
+  @ApiOkResponse({ description: 'Line item added; returns recomputed amounts.' })
+  @ApiBadRequestResponse({ description: 'Session is not open or invalid line item' })
+  @ApiNotFoundResponse({ description: 'Session or product not found' })
+  @ApiGoneResponse({ description: 'Session has expired' })
+  @ApiUnprocessableEntityResponse({ description: 'Product is not available for this session' })
+  async addLineItem(
+    @Param('publicId') publicId: string,
+    @Body() dto: AddCheckoutLineItemDto,
+  ): Promise<object> {
+    const session = await this.service.addLineItem(publicId, dto);
+    return this.formatAmounts(session);
+  }
+
+  @Patch(':publicId/line-items/:itemId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Adjust the quantity of a checkout line item',
+    description:
+      'Updates the quantity of an existing line item when quantity adjustment is enabled for it, respecting min/max bounds and inventory limits, and recomputes totals, tax and discounts. No authentication required.',
+  })
+  @ApiOkResponse({ description: 'Quantity updated; returns recomputed amounts.' })
+  @ApiBadRequestResponse({ description: 'Session is not open or quantity adjustment is disabled' })
+  @ApiNotFoundResponse({ description: 'Session or line item not found' })
+  @ApiGoneResponse({ description: 'Session has expired' })
+  @ApiUnprocessableEntityResponse({ description: 'Quantity is outside the allowed range or exceeds inventory' })
+  async updateLineItemQuantity(
+    @Param('publicId') publicId: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Body() dto: UpdateLineItemQuantityDto,
+  ): Promise<object> {
+    const session = await this.service.updateLineItemQuantity(publicId, itemId, dto.quantity);
     return this.formatAmounts(session);
   }
 

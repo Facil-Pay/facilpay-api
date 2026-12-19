@@ -54,7 +54,7 @@ export class PaymentLinksController {
   @ApiBearerAuth('bearer')
   @ApiOperation({
     summary: 'Create a payment link',
-    description: 'Generates a shareable payment link with a unique token. Optionally set maxCompletions to deactivate the link after that many successful payments.',
+    description: 'Generates a shareable payment link with a unique token. Optionally set maxCompletions to deactivate the link after that many successful payments. Set `locale` to localise the hosted checkout page; `auto` resolves the locale from the buyer Accept-Language header and unsupported locales fall back to English.',
   })
   @ApiCreatedResponse({ description: 'Payment link created.', type: PaymentLink })
   @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
@@ -114,9 +114,13 @@ export class PaymentLinksController {
   @Post(':tokenOrSlug/redeem')
   @ApiOperation({
     summary: 'Redeem a payment link',
-    description: 'Validates the link and, for flexible-amount links, requires a payer-supplied amount. Links at their completion limit are deactivated. The response includes `payerLocale`, resolved from the Accept-Language header, to pass on when creating the payment so payer emails are localised.',
+    description: 'Validates the link and, for flexible-amount links, requires a payer-supplied amount. Links at their completion limit are deactivated. The response includes `payerLocale`, resolved from the Accept-Language header, to pass on when creating the payment so payer emails are localised. UTM/referral query parameters are recorded against the completion for source attribution.',
   })
   @ApiParam({ name: 'tokenOrSlug', description: '16-byte hex token or custom slug from the payment link URL' })
+  @ApiQuery({ name: 'utm_source', required: false, description: 'Traffic source (trimmed, max 255 chars)' })
+  @ApiQuery({ name: 'utm_medium', required: false, description: 'Traffic medium (trimmed, max 255 chars)' })
+  @ApiQuery({ name: 'utm_campaign', required: false, description: 'Traffic campaign (trimmed, max 255 chars)' })
+  @ApiQuery({ name: 'ref', required: false, description: 'Referral identifier (trimmed, max 255 chars)' })
   @ApiOkResponse({ description: 'Payment link ready for checkout.' })
   @ApiResponse({ status: 400, description: 'payerAmount missing, below minAmount, or missing required payer fields.' })
   @ApiNotFoundResponse({ description: 'Link not found.' })
@@ -125,8 +129,17 @@ export class PaymentLinksController {
     @Param('tokenOrSlug') tokenOrSlug: string,
     @Body() dto: RedeemPaymentLinkDto,
     @Headers('accept-language') acceptLanguage?: string,
+    @Query('utm_source') utmSource?: string,
+    @Query('utm_medium') utmMedium?: string,
+    @Query('utm_campaign') utmCampaign?: string,
+    @Query('ref') ref?: string,
   ) {
-    const link = await this.service.redeemLink(tokenOrSlug, dto);
+    const link = await this.service.redeemLink(tokenOrSlug, dto, {
+      utmSource,
+      utmMedium,
+      utmCampaign,
+      ref,
+    });
     return {
       ...link,
       payerLocale: resolveLocaleFromAcceptLanguage(acceptLanguage) ?? DEFAULT_LOCALE,
@@ -137,21 +150,36 @@ export class PaymentLinksController {
   @Get(':tokenOrSlug')
   @ApiOperation({
     summary: 'Retrieve a payment link by token or slug',
-    description: 'Public endpoint — no authentication required. Increments view count on each call. Accepts token or slug.',
+    description: 'Public endpoint — no authentication required. Increments view count on each call. Accepts token or slug. UTM/referral query parameters are recorded against the view for source attribution.',
   })
   @ApiParam({ name: 'tokenOrSlug', description: '16-byte hex token or custom slug from the payment link URL' })
+  @ApiQuery({ name: 'utm_source', required: false, description: 'Traffic source (trimmed, max 255 chars)' })
+  @ApiQuery({ name: 'utm_medium', required: false, description: 'Traffic medium (trimmed, max 255 chars)' })
+  @ApiQuery({ name: 'utm_campaign', required: false, description: 'Traffic campaign (trimmed, max 255 chars)' })
+  @ApiQuery({ name: 'ref', required: false, description: 'Referral identifier (trimmed, max 255 chars)' })
   @ApiOkResponse({ description: 'Payment link details.' })
   @ApiNotFoundResponse({ description: 'Link not found.' })
   @ApiResponse({ status: 410, description: 'Link expired or deactivated.' })
-  findByToken(@Param('tokenOrSlug') tokenOrSlug: string) {
-    return this.service.findByTokenOrSlug(tokenOrSlug);
+  findByToken(
+    @Param('tokenOrSlug') tokenOrSlug: string,
+    @Query('utm_source') utmSource?: string,
+    @Query('utm_medium') utmMedium?: string,
+    @Query('utm_campaign') utmCampaign?: string,
+    @Query('ref') ref?: string,
+  ) {
+    return this.service.findByTokenOrSlug(tokenOrSlug, {
+      utmSource,
+      utmMedium,
+      utmCampaign,
+      ref,
+    });
   }
 
   @Patch(':id')
   @ApiBearerAuth('bearer')
   @ApiOperation({
     summary: 'Update a payment link',
-    description: 'Updates editable fields (amount, currency, description, expiresAt, isActive) of an existing payment link. Expired links cannot be reactivated.',
+    description: 'Updates editable fields (amount, currency, description, expiresAt, isActive, locale) of an existing payment link. Expired links cannot be reactivated.',
   })
   @ApiParam({ name: 'id', description: 'Payment link UUID' })
   @ApiOkResponse({ description: 'Payment link updated.', type: PaymentLink })
@@ -185,10 +213,13 @@ export class PaymentLinksController {
   @ApiBearerAuth('bearer')
   @ApiOperation({
     summary: 'Get payment link analytics',
-    description: 'Returns detailed analytics for a payment link including views, redemptions, completions over time.',
+    description: 'Returns detailed analytics for a payment link including views, redemptions, completions over time, and a `bySource` breakdown with views, completions and revenue per UTM/referral source. Traffic without UTM data is grouped under `direct`.',
   })
   @ApiParam({ name: 'id', description: 'Payment link UUID' })
-  @ApiOkResponse({ description: 'Analytics data', type: AnalyticsResponseDto })
+  @ApiOkResponse({
+    description: 'Analytics data, including `bySource`: an array of `{ source, views, completions, revenue }` grouped by `utm_source` (or `direct` when absent).',
+    type: AnalyticsResponseDto,
+  })
   @ApiNotFoundResponse({ description: 'Link not found.' })
   @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
   @ApiQuery({ name: 'from', required: false, description: 'Start date (ISO 8601)' })

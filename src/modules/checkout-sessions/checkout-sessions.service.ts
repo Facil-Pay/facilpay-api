@@ -21,6 +21,84 @@ import { CouponsService, calculateCouponDiscount } from '../coupons/coupons.serv
 import { AppLogger } from '../logger/logger.service';
 import type { Logger } from 'pino';
 
+export const DEFAULT_LOCALE = 'en';
+export const SUPPORTED_LOCALES = ['en', 'fr', 'es', 'pt'] as const;
+
+const UI_STRINGS: Record<string, Record<string, string>> = {
+  en: {
+    payNow: 'Pay now',
+    total: 'Total',
+    subtotal: 'Subtotal',
+    discount: 'Discount',
+    tax: 'Tax',
+    applyCoupon: 'Apply coupon',
+    couponCode: 'Coupon code',
+    quantity: 'Quantity',
+    addToOrder: 'Add to order',
+    suggestedProducts: 'You may also like',
+    sessionExpired: 'This checkout session has expired',
+    email: 'Email',
+  },
+  fr: {
+    payNow: 'Payer maintenant',
+    total: 'Total',
+    subtotal: 'Sous-total',
+    discount: 'Remise',
+    tax: 'Taxe',
+    applyCoupon: 'Appliquer le coupon',
+    couponCode: 'Code promo',
+    quantity: 'Quantité',
+    addToOrder: 'Ajouter à la commande',
+    suggestedProducts: 'Vous aimerez aussi',
+    sessionExpired: 'Cette session de paiement a expiré',
+    email: 'E-mail',
+  },
+  es: {
+    payNow: 'Pagar ahora',
+    total: 'Total',
+    subtotal: 'Subtotal',
+    discount: 'Descuento',
+    tax: 'Impuesto',
+    applyCoupon: 'Aplicar cupón',
+    couponCode: 'Código de cupón',
+    quantity: 'Cantidad',
+    addToOrder: 'Añadir al pedido',
+    suggestedProducts: 'También te puede gustar',
+    sessionExpired: 'Esta sesión de pago ha expirado',
+    email: 'Correo electrónico',
+  },
+  pt: {
+    payNow: 'Pagar agora',
+    total: 'Total',
+    subtotal: 'Subtotal',
+    discount: 'Desconto',
+    tax: 'Imposto',
+    applyCoupon: 'Aplicar cupom',
+    couponCode: 'Código do cupom',
+    quantity: 'Quantidade',
+    addToOrder: 'Adicionar ao pedido',
+    suggestedProducts: 'Você também pode gostar',
+    sessionExpired: 'Esta sessão de checkout expirou',
+    email: 'E-mail',
+  },
+};
+
+export interface CrossSellProductSuggestion {
+  productId: string;
+  name: string;
+  description: string | null;
+  unitAmount: number;
+  currency: string;
+}
+
+export interface PublicSessionResponse {
+  session: CheckoutSession;
+  branding: { displayName: string; logo: string | null; primaryColor: string };
+  crossSellProducts: CrossSellProductSuggestion[];
+  locale: string;
+  uiStrings: Record<string, string>;
+}
+
 @Injectable()
 export class CheckoutSessionsService {
   private readonly logger: Logger;
@@ -44,11 +122,17 @@ export class CheckoutSessionsService {
   /**
    * Create a new checkout session
    */
-  async create(merchantId: string, dto: CreateCheckoutSessionDto): Promise<CheckoutSession> {
+  async create(
+    merchantId: string,
+    dto: CreateCheckoutSessionDto,
+    acceptLanguage?: string,
+  ): Promise<CheckoutSession> {
     // Validate line items
     if (!dto.lineItems || dto.lineItems.length === 0) {
       throw new BadRequestException('At least one line item is required');
     }
+
+    const currency = dto.currency.toUpperCase();
 
     const resolvedLineItems = await Promise.all(
       dto.lineItems.map(async (item) => {
@@ -65,6 +149,7 @@ export class CheckoutSessionsService {
             description: item.description ?? product.description ?? undefined,
             quantity: item.quantity,
             unitAmount: item.unitAmount ?? Math.round(Number(product.unitAmount) * 100),
+            adjustableQuantity: item.adjustableQuantity ?? null,
           };
         }
 
@@ -78,13 +163,20 @@ export class CheckoutSessionsService {
           description: item.description,
           quantity: item.quantity,
           unitAmount: item.unitAmount,
+          adjustableQuantity: item.adjustableQuantity ?? null,
         };
       }),
     );
 
+    // Validate cross-sell suggestions (active, same merchant, matching currency)
+    const crossSellProductIds = await this.validateCrossSellProducts(
+      merchantId,
+      dto.crossSellProductIds,
+      currency,
+    );
+
     // Calculate total from line items (server-side)
     const subtotal = this.calculateTotal(resolvedLineItems);
-    const currency = dto.currency.toUpperCase();
 
     // Generate public ID (URL-safe, 24 chars)
     const publicId = this.generatePublicId();
@@ -93,6 +185,8 @@ export class CheckoutSessionsService {
     const expiresInMinutes = dto.expiresInMinutes || 30;
     const expiresAt = new Date();
     expiresAt.setMinutes(expiresAt.getMinutes() + expiresInMinutes);
+
+    const locale = this.resolveLocale(dto.locale, acceptLanguage);
 
     const session = this.sessionRepo.create({
       publicId,
@@ -110,6 +204,8 @@ export class CheckoutSessionsService {
       cancelUrl: dto.cancelUrl,
       expiresAt,
       status: CheckoutSessionStatus.OPEN,
+      crossSellProductIds,
+      locale,
     });
 
     if (dto.couponCode) {
@@ -159,10 +255,7 @@ export class CheckoutSessionsService {
   /**
    * Get public checkout session with branding
    */
-  async getPublicSession(publicId: string): Promise<{
-    session: CheckoutSession;
-    branding: { displayName: string; logo: string | null; primaryColor: string };
-  }> {
+  async getPublicSession(publicId: string): Promise<PublicSessionResponse> {
     const session = await this.findByPublicId(publicId);
 
     // Check if expired
@@ -174,8 +267,142 @@ export class CheckoutSessionsService {
     }
 
     const branding = await this.merchantsService.getBrandingWithDefaults(session.merchantId);
+    const crossSellProducts = await this.resolveCrossSellProducts(session);
+    const locale = this.normalizeLocale(session.locale);
+    const uiStrings = this.getUiStrings(locale);
 
-    return { session, branding };
+    return { session, branding, crossSellProducts, locale, uiStrings };
+  }
+
+  /**
+   * Add a cross-sell suggested product as a new line item on an open session.
+   */
+  async addLineItem(publicId: string, dto: LineItemDto): Promise<CheckoutSession> {
+    const session = await this.findByPublicId(publicId);
+
+    if (session.status === CheckoutSessionStatus.COMPLETE) {
+      throw new BadRequestException('Cannot add items to a completed session');
+    }
+    if (
+      session.status === CheckoutSessionStatus.EXPIRED ||
+      (session.status === CheckoutSessionStatus.OPEN && new Date() > session.expiresAt)
+    ) {
+      throw new GoneException('This checkout session has expired');
+    }
+    if (session.status !== CheckoutSessionStatus.OPEN) {
+      throw new BadRequestException(`Session is not open (status: ${session.status})`);
+    }
+
+    if (!dto.productId) {
+      throw new BadRequestException('productId is required to add a suggested product');
+    }
+
+    const allowedIds = session.crossSellProductIds ?? [];
+    if (!allowedIds.includes(dto.productId)) {
+      throw new UnprocessableEntityException('Product is not an allowed cross-sell suggestion for this session');
+    }
+
+    const product = await this.productsService.validateAndGetProduct(
+      session.merchantId,
+      dto.productId,
+      session.currency,
+    );
+
+    const quantity = dto.quantity ?? 1;
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      throw new UnprocessableEntityException('Quantity must be a positive integer');
+    }
+
+    const lineItems = [...(session.lineItems ?? [])];
+    const existingIndex = lineItems.findIndex(
+      (item) => item.productId === dto.productId && !item.adjustableQuantity,
+    );
+
+    if (existingIndex >= 0) {
+      lineItems[existingIndex] = {
+        ...lineItems[existingIndex],
+        quantity: lineItems[existingIndex].quantity + quantity,
+      };
+    } else {
+      lineItems.push({
+        productId: dto.productId,
+        name: dto.name ?? product.name,
+        description: dto.description ?? product.description ?? undefined,
+        quantity,
+        unitAmount: dto.unitAmount ?? Math.round(Number(product.unitAmount) * 100),
+        adjustableQuantity: dto.adjustableQuantity ?? null,
+      } as LineItem);
+    }
+
+    session.lineItems = lineItems;
+    await this.recalculateSession(session);
+    return this.sessionRepo.save(session);
+  }
+
+  /**
+   * Adjust the quantity of an adjustable line item on an open session.
+   */
+  async updateLineItemQuantity(
+    publicId: string,
+    itemId: string,
+    quantity: number,
+  ): Promise<CheckoutSession> {
+    const session = await this.findByPublicId(publicId);
+
+    if (session.status === CheckoutSessionStatus.COMPLETE) {
+      throw new BadRequestException('Cannot modify a completed session');
+    }
+    if (
+      session.status === CheckoutSessionStatus.EXPIRED ||
+      (session.status === CheckoutSessionStatus.OPEN && new Date() > session.expiresAt)
+    ) {
+      throw new GoneException('This checkout session has expired');
+    }
+    if (session.status !== CheckoutSessionStatus.OPEN) {
+      throw new BadRequestException(`Session is not open (status: ${session.status})`);
+    }
+
+    const lineItems = [...(session.lineItems ?? [])];
+    const index = lineItems.findIndex(
+      (item, idx) => (item as LineItem & { id?: string }).id === itemId || String(idx) === itemId,
+    );
+    if (index < 0) {
+      throw new NotFoundException(`Line item ${itemId} not found`);
+    }
+
+    const item = lineItems[index];
+    const adjustable = item.adjustableQuantity;
+    if (!adjustable || !adjustable.enabled) {
+      throw new UnprocessableEntityException('This line item is not adjustable');
+    }
+
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      throw new UnprocessableEntityException('Quantity must be a positive integer');
+    }
+    if (adjustable.min !== undefined && adjustable.min !== null && quantity < adjustable.min) {
+      throw new UnprocessableEntityException(`Quantity must be at least ${adjustable.min}`);
+    }
+    if (adjustable.max !== undefined && adjustable.max !== null && quantity > adjustable.max) {
+      throw new UnprocessableEntityException(`Quantity must be at most ${adjustable.max}`);
+    }
+
+    if (item.productId) {
+      const product = await this.productsService.validateAndGetProduct(
+        session.merchantId,
+        item.productId,
+        session.currency,
+      );
+      const inventory = (product as unknown as { inventory?: number | null; stock?: number | null });
+      const limit = inventory.inventory ?? inventory.stock ?? null;
+      if (limit !== null && limit !== undefined && quantity > limit) {
+        throw new UnprocessableEntityException(`Only ${limit} units available`);
+      }
+    }
+
+    lineItems[index] = { ...item, quantity };
+    session.lineItems = lineItems;
+    await this.recalculateSession(session);
+    return this.sessionRepo.save(session);
   }
 
   /**
@@ -353,6 +580,149 @@ export class CheckoutSessionsService {
 
   private getSubtotal(session: CheckoutSession): number {
     return Number(session.subtotal ?? this.calculateTotal(session.lineItems));
+  }
+
+  /**
+   * Recalculate subtotal, tax, coupon discount and total for a session.
+   */
+  private async recalculateSession(session: CheckoutSession): Promise<void> {
+    const subtotal = this.calculateTotal(session.lineItems ?? []);
+    const taxAmount = Number(session.taxAmount ?? 0);
+    const taxableBase = Math.max(subtotal - taxAmount, 0);
+
+    session.subtotal = subtotal;
+
+    if (session.couponCode) {
+      const coupon = await this.couponsService.validateForCheckoutSession(
+        session.merchantId,
+        session.couponCode,
+        session.currency,
+      );
+      const discountAmount = Math.round(calculateCouponDiscount(taxableBase / 100, coupon) * 100);
+      if (discountAmount >= subtotal) {
+        throw new UnprocessableEntityException('Coupon discount cannot cover the full session amount');
+      }
+      session.discountAmount = discountAmount;
+      session.couponId = coupon.id;
+      session.total = subtotal - discountAmount + taxAmount;
+    } else {
+      session.discountAmount = 0;
+      session.total = subtotal + taxAmount;
+    }
+  }
+
+  /**
+   * Validate cross-sell product IDs: must be active products of the same
+   * merchant and match the session currency.
+   */
+  private async validateCrossSellProducts(
+    merchantId: string,
+    productIds: string[] | undefined,
+    currency: string,
+  ): Promise<string[]> {
+    if (!productIds || productIds.length === 0) {
+      return [];
+    }
+
+    const unique = Array.from(new Set(productIds));
+    const validated: string[] = [];
+
+    for (const productId of unique) {
+      const product = await this.productsService.validateAndGetProduct(
+        merchantId,
+        productId,
+        currency,
+      );
+      const active = (product as unknown as { active?: boolean; isActive?: boolean });
+      const isActive = active.active ?? active.isActive ?? true;
+      if (!isActive) {
+        throw new UnprocessableEntityException(`Product ${productId} is not active`);
+      }
+      validated.push(productId);
+    }
+
+    return validated;
+  }
+
+  /**
+   * Resolve cross-sell suggestions for a session, skipping any that are no
+   * longer available.
+   */
+  private async resolveCrossSellProducts(
+    session: CheckoutSession,
+  ): Promise<CrossSellProductSuggestion[]> {
+    const ids = session.crossSellProductIds ?? [];
+    if (ids.length === 0) {
+      return [];
+    }
+
+    const suggestions: CrossSellProductSuggestion[] = [];
+    for (const productId of ids) {
+      try {
+        const product = await this.productsService.validateAndGetProduct(
+          session.merchantId,
+          productId,
+          session.currency,
+        );
+        const active = (product as unknown as { active?: boolean; isActive?: boolean });
+        const isActive = active.active ?? active.isActive ?? true;
+        if (!isActive) {
+          continue;
+        }
+        suggestions.push({
+          productId,
+          name: product.name,
+          description: product.description ?? null,
+          unitAmount: Math.round(Number(product.unitAmount) * 100),
+          currency: session.currency,
+        });
+      } catch {
+        // Skip products that are no longer valid for this merchant/currency
+      }
+    }
+
+    return suggestions;
+  }
+
+  /**
+   * Resolve the effective locale for a session. `auto` (or missing) uses the
+   * Accept-Language header; unsupported locales fall back to English.
+   */
+  private resolveLocale(locale: string | undefined, acceptLanguage?: string): string {
+    if (!locale || locale.toLowerCase() === 'auto') {
+      return this.detectLocaleFromHeader(acceptLanguage);
+    }
+    return this.normalizeLocale(locale);
+  }
+
+  private detectLocaleFromHeader(acceptLanguage?: string): string {
+    if (!acceptLanguage) {
+      return DEFAULT_LOCALE;
+    }
+    const candidates = acceptLanguage
+      .split(',')
+      .map((part) => part.split(';')[0].trim().toLowerCase())
+      .filter(Boolean);
+
+    for (const candidate of candidates) {
+      const base = candidate.split('-')[0];
+      if ((SUPPORTED_LOCALES as readonly string[]).includes(base)) {
+        return base;
+      }
+    }
+    return DEFAULT_LOCALE;
+  }
+
+  private normalizeLocale(locale: string | undefined | null): string {
+    if (!locale) {
+      return DEFAULT_LOCALE;
+    }
+    const base = locale.toLowerCase().split('-')[0];
+    return (SUPPORTED_LOCALES as readonly string[]).includes(base) ? base : DEFAULT_LOCALE;
+  }
+
+  private getUiStrings(locale: string): Record<string, string> {
+    return UI_STRINGS[locale] ?? UI_STRINGS[DEFAULT_LOCALE];
   }
 
   private async getOpenPublicSession(publicId: string): Promise<CheckoutSession> {
