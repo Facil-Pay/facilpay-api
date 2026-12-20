@@ -44,4 +44,22 @@ export class GetCustomersDto {
     maxLength: 50,
   })
   tag?: string;
+
+  @IsString()
+  @IsOptional()
+  @ApiPropertyOptional({
+    description: 'Sort field (createdAt or lifetimeValue)',
+    enum: ['createdAt', 'lifetimeValue'],
+    default: 'createdAt',
+  })
+  sortBy?: 'createdAt' | 'lifetimeValue';
+
+  @IsString()
+  @IsOptional()
+  @ApiPropertyOptional({
+    description: 'Sort direction',
+    enum: ['ASC', 'DESC'],
+    default: 'DESC',
+  })
+  sortOrder?: 'ASC' | 'DESC';
 }
