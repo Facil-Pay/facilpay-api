@@ -40,6 +40,16 @@ export class Customer {
   @Column({ type: 'text', array: true, default: () => "'{}'" })
   tags: string[];
 
+  @Column({
+    type: 'jsonb',
+    default: () => "'{\"status\":\"unknown\",\"source\":null,\"updatedAt\":null}'",
+  })
+  marketingConsent: {
+    status: 'unknown' | 'granted' | 'revoked';
+    source: string | null;
+    updatedAt: string | null;
+  } = { status: 'unknown', source: null, updatedAt: null };
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 
