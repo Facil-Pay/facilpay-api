@@ -1,7 +1,7 @@
 import { Injectable, Logger, InternalServerErrorException, BadRequestException, NotFoundException, Inject, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, LessThan, Repository } from 'typeorm';
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { MultiSigTransaction, MultiSigTransactionStatus } from './entities/multi-sig-transaction.entity';
 import { StellarAsset } from './entities/stellar-asset.entity';
@@ -12,6 +12,7 @@ import { WebhooksService } from '../webhooks/webhooks.service';
 import { StellarHorizonClientService } from './stellar-horizon-client.service';
 import { Cron } from '@nestjs/schedule';
 import { MailService } from '../auth/mail/mail.service';
+import { fetchIssuerStellarToml, stellarTomlListsAsset } from './stellar-asset-verification.util';
 
 export interface StellarLowBalanceThreshold {
   assetCode: string;
@@ -644,6 +645,22 @@ export class StellarService {
   }
 
   async addTrustline(dto: AddTrustlineDto, merchantId: string): Promise<StellarAsset> {
+    if (!StellarSdk.StrKey.isValidEd25519PublicKey(dto.assetIssuer)) {
+      throw new BadRequestException('Asset issuer must be a valid Stellar public key');
+    }
+    if (!/^[A-Za-z0-9]{1,12}$/.test(dto.assetCode)) {
+      throw new BadRequestException('Asset code must contain 1 to 12 alphanumeric characters');
+    }
+
+    const verification = await this.verifyIssuerAsset(dto.assetCode, dto.assetIssuer);
+    if (!verification.isVerified && dto.confirmUnverified !== true) {
+      throw new BadRequestException({
+        message: 'Issuer could not be verified for this asset. Set confirmUnverified to true to proceed.',
+        isVerified: false,
+        issuerHomeDomain: verification.issuerHomeDomain,
+      });
+    }
+
     const existing = await this.assetRepo.findOne({
       where: { merchantId, assetCode: dto.assetCode, assetIssuer: dto.assetIssuer },
     });
@@ -651,6 +668,9 @@ export class StellarService {
     if (existing) {
       existing.isAccepted = true;
       existing.trustlineAddedAt = new Date();
+      existing.isVerified = verification.isVerified;
+      existing.issuerHomeDomain = verification.issuerHomeDomain;
+      existing.verificationCheckedAt = new Date();
       return this.assetRepo.save(existing);
     }
 
@@ -660,9 +680,55 @@ export class StellarService {
       assetIssuer: dto.assetIssuer,
       isAccepted: true,
       trustlineAddedAt: new Date(),
+      isVerified: verification.isVerified,
+      issuerHomeDomain: verification.issuerHomeDomain,
+      verificationCheckedAt: new Date(),
     });
 
     return this.assetRepo.save(asset);
+  }
+
+  private async verifyIssuerAsset(
+    assetCode: string,
+    assetIssuer: string,
+  ): Promise<{ isVerified: boolean; issuerHomeDomain: string | null }> {
+    let issuerHomeDomain: string | null = null;
+    try {
+      const issuer = await this.getServer().loadAccount(assetIssuer);
+      issuerHomeDomain = issuer.home_domain?.trim() || null;
+      if (!issuerHomeDomain) {
+        this.logger.warn(`Stellar issuer ${assetIssuer} has no home domain`);
+        return { isVerified: false, issuerHomeDomain: null };
+      }
+      const toml = await fetchIssuerStellarToml(issuerHomeDomain);
+      return {
+        isVerified: stellarTomlListsAsset(toml, assetCode, assetIssuer),
+        issuerHomeDomain,
+      };
+    } catch (error) {
+      this.logger.warn(
+        `Could not verify Stellar asset ${assetCode}:${assetIssuer}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return { isVerified: false, issuerHomeDomain };
+    }
+  }
+
+  @Cron('0 4 * * 0', { timeZone: 'UTC' })
+  async recheckStellarAssetVerifications(): Promise<void> {
+    const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const assets = await this.assetRepo.find({
+      where: [{ verificationCheckedAt: IsNull() }, { verificationCheckedAt: LessThan(cutoff) }],
+    });
+
+    for (const asset of assets) {
+      const verification = await this.verifyIssuerAsset(asset.assetCode, asset.assetIssuer);
+      asset.isVerified = verification.isVerified;
+      asset.issuerHomeDomain = verification.issuerHomeDomain;
+      asset.verificationCheckedAt = new Date();
+      await this.assetRepo.save(asset);
+    }
   }
 
   async removeTrustline(dto: RemoveTrustlineDto, merchantId: string): Promise<void> {
