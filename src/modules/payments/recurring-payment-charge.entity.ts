@@ -12,6 +12,15 @@ export enum RecurringPaymentChargeStatus {
   FAILED = 'failed',
 }
 
+export interface RecurringPaymentChargeItemBreakdown {
+  itemId: string;
+  productId: string;
+  priceId: string | null;
+  quantity: number;
+  unitAmount: number;
+  amount: number;
+}
+
 @Entity('recurring_payment_charges')
 @Index('IDX_recurring_payment_charges_plan_attempted', [
   'recurringPaymentId',
@@ -35,6 +44,9 @@ export class RecurringPaymentCharge {
 
   @Column({ type: 'decimal', precision: 10, scale: 2, default: 0 })
   prorationAmount: number;
+
+  @Column({ type: 'jsonb', nullable: true })
+  items: RecurringPaymentChargeItemBreakdown[] | null;
 
   @Column({ type: 'varchar', length: 20 })
   status: RecurringPaymentChargeStatus;

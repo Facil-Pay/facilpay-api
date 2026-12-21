@@ -13,6 +13,8 @@ import {
   RecurringPaymentInterval,
   RecurringPaymentStatus,
 } from './recurring-payment.entity';
+import { RecurringPaymentItem } from './recurring-payment-item.entity';
+import { Plan, PlanStatus } from '../plans/plan.entity';
 import {
   calculateRecurringPaymentProration,
   RecurringPaymentProrationPreview,
@@ -53,6 +55,10 @@ export class RecurringPaymentsService {
     private readonly recurringPaymentRepository: Repository<RecurringPayment>,
     @InjectRepository(RecurringPaymentCharge)
     private readonly recurringPaymentChargeRepository: Repository<RecurringPaymentCharge>,
+    @InjectRepository(RecurringPaymentItem)
+    private readonly recurringPaymentItemRepository: Repository<RecurringPaymentItem>,
+    @InjectRepository(Plan)
+    private readonly planRepository: Repository<Plan>,
     private readonly paymentsService: PaymentsService,
     private readonly idempotencyService: IdempotencyService,
     private readonly webhooksService: WebhooksService,
@@ -86,17 +92,58 @@ export class RecurringPaymentsService {
       }
     }
 
-    const trialDays = dto.trialDays ?? 0;
+    let template: Plan | null = null;
+    if (dto.planId) {
+      template = await this.planRepository.findOneBy({
+        id: dto.planId,
+        merchantId,
+      });
+      if (!template) {
+        throw new NotFoundException(`Plan ${dto.planId} not found`);
+      }
+      if (template.status === PlanStatus.ARCHIVED) {
+        throw new BadRequestException(
+          'Archived plans cannot accept new subscribers',
+        );
+      }
+    }
+
+    const amount = template ? template.amount : dto.amount;
+    const currency = template ? template.currency : dto.currency;
+    const interval = template ? template.interval : dto.interval;
+    const trialDays = template ? template.trialDays : (dto.trialDays ?? 0);
+    const billingAnchorDay =
+      dto.billingAnchorDay ?? template?.billingAnchorDay ?? null;
+    if (
+      billingAnchorDay !== null &&
+      billingAnchorDay !== undefined &&
+      (billingAnchorDay < 1 || billingAnchorDay > 31)
+    ) {
+      throw new BadRequestException('billingAnchorDay must be between 1 and 31');
+    }
+
     const trialStartAt = dto.startAt ? new Date(dto.startAt) : new Date();
     const trialEndsAt =
       trialDays > 0
         ? new Date(trialStartAt.getTime() + trialDays * 24 * 60 * 60 * 1000)
         : null;
-    const nextRunAt = trialEndsAt ?? trialStartAt;
+    const firstCycleStart = trialEndsAt ?? trialStartAt;
+    const nextRunAt = billingAnchorDay
+      ? this.computeAnchoredDate(firstCycleStart, billingAnchorDay)
+      : firstCycleStart;
+    const pendingProrationAmount =
+      billingAnchorDay && nextRunAt.getTime() > firstCycleStart.getTime()
+        ? calculateRecurringPaymentProration(
+            Number(amount),
+            Number(amount),
+            firstCycleStart,
+            nextRunAt,
+          ).adjustmentAmount
+        : null;
     const plan = this.recurringPaymentRepository.create({
-      amount: dto.amount,
-      currency: dto.currency,
-      interval: dto.interval,
+      amount,
+      currency,
+      interval,
       description: dto.description ?? null,
       merchantId,
       customerId,
@@ -122,6 +169,10 @@ export class RecurringPaymentsService {
       trialEndsAt,
       trialEndingNotifiedAt: null,
       nextRunAt,
+      billingAnchorDay: billingAnchorDay ?? null,
+      templatePlanId: template?.id ?? null,
+      pendingProrationAmount,
+      prorationBaseAmount: pendingProrationAmount !== null ? amount : null,
     });
 
     return this.recurringPaymentRepository.save(plan);
@@ -130,19 +181,102 @@ export class RecurringPaymentsService {
   async findAll(createdBy: string): Promise<RecurringPayment[]> {
     return this.recurringPaymentRepository.find({
       where: { createdBy },
+      relations: ['templatePlan'],
       order: { createdAt: 'DESC' },
     });
   }
 
   async findOne(id: string, createdBy: string): Promise<RecurringPayment> {
-    const plan = await this.recurringPaymentRepository.findOneBy({
-      id,
-      createdBy,
+    const plan = await this.recurringPaymentRepository.findOne({
+      where: { id, createdBy },
+      relations: ['templatePlan'],
     });
     if (!plan) {
       throw new NotFoundException(`Recurring payment plan ${id} not found`);
     }
     return plan;
+  }
+
+  async addItem(
+    id: string,
+    createdBy: string,
+    dto: { productId?: string; price: number; quantity: number },
+  ): Promise<RecurringPayment> {
+    const plan = await this.findOne(id, createdBy);
+    if (!dto.quantity || dto.quantity < 1) {
+      throw new BadRequestException('quantity must be at least 1');
+    }
+    const currentTotal = await this.computeItemsTotal(plan.id);
+    const newTotal = Number(
+      (currentTotal + Number(dto.price) * dto.quantity).toFixed(2),
+    );
+    await this.applyItemChangeProration(plan, currentTotal, newTotal);
+    await this.recurringPaymentItemRepository.save(
+      this.recurringPaymentItemRepository.create({
+        recurringPaymentId: plan.id,
+        productId: dto.productId ?? null,
+        price: dto.price,
+        quantity: dto.quantity,
+      }),
+    );
+    plan.amount = newTotal;
+    return this.recurringPaymentRepository.save(plan);
+  }
+
+  async removeItem(
+    id: string,
+    createdBy: string,
+    itemId: string,
+  ): Promise<RecurringPayment> {
+    const plan = await this.findOne(id, createdBy);
+    const items = await this.recurringPaymentItemRepository.findBy({
+      recurringPaymentId: plan.id,
+    });
+    const item = items.find((i) => i.id === itemId);
+    if (!item) {
+      throw new NotFoundException(`Item ${itemId} not found`);
+    }
+    if (items.length <= 1) {
+      throw new BadRequestException('Cannot remove the last item');
+    }
+    const currentTotal = items.reduce(
+      (sum, i) => sum + Number(i.price) * i.quantity,
+      0,
+    );
+    const newTotal = Number(
+      (currentTotal - Number(item.price) * item.quantity).toFixed(2),
+    );
+    await this.applyItemChangeProration(plan, currentTotal, newTotal);
+    await this.recurringPaymentItemRepository.remove(item);
+    plan.amount = newTotal;
+    return this.recurringPaymentRepository.save(plan);
+  }
+
+  private async computeItemsTotal(recurringPaymentId: string): Promise<number> {
+    const items = await this.recurringPaymentItemRepository.findBy({
+      recurringPaymentId,
+    });
+    return Number(
+      items
+        .reduce((sum, i) => sum + Number(i.price) * i.quantity, 0)
+        .toFixed(2),
+    );
+  }
+
+  private async applyItemChangeProration(
+    plan: RecurringPayment,
+    currentTotal: number,
+    newTotal: number,
+  ): Promise<void> {
+    if (plan.lastRunAt && plan.nextRunAt) {
+      plan.pendingProrationAmount = calculateRecurringPaymentProration(
+        currentTotal,
+        newTotal,
+        plan.lastRunAt,
+        plan.nextRunAt,
+      ).adjustmentAmount;
+      plan.prorationBaseAmount = currentTotal;
+    }
   }
 
   async findCharges(
@@ -425,7 +559,16 @@ export class RecurringPaymentsService {
   private computeNextRunAt(
     interval: RecurringPaymentInterval,
     from: Date,
+    billingAnchorDay?: number | null,
   ): Date {
+    if (
+      billingAnchorDay &&
+      interval === RecurringPaymentInterval.MONTHLY
+    ) {
+      const next = new Date(from);
+      next.setMonth(next.getMonth() + 1);
+      return this.computeAnchoredDate(next, billingAnchorDay);
+    }
     const next = new Date(from);
     switch (interval) {
       case RecurringPaymentInterval.DAILY:
@@ -439,6 +582,26 @@ export class RecurringPaymentsService {
         break;
     }
     return next;
+  }
+
+  /**
+   * Returns the date in the same month as `from` on `anchorDay`, clamped to
+   * the last day of the month for short months (e.g. Feb 28/29, 30-day months).
+   */
+  private computeAnchoredDate(from: Date, anchorDay: number): Date {
+    const year = from.getFullYear();
+    const month = from.getMonth();
+    const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
+    const day = Math.min(anchorDay, lastDayOfMonth);
+    return new Date(
+      year,
+      month,
+      day,
+      from.getHours(),
+      from.getMinutes(),
+      from.getSeconds(),
+      from.getMilliseconds(),
+    );
   }
 
   /**
@@ -479,6 +642,19 @@ export class RecurringPaymentsService {
         plan.status = RecurringPaymentStatus.ACTIVE;
       }
 
+      const items = await this.recurringPaymentItemRepository.findBy({
+        recurringPaymentId: plan.id,
+      });
+      const itemBreakdown = items.length
+        ? items.map((item) => ({
+            itemId: item.id,
+            productId: item.productId,
+            price: Number(item.price),
+            quantity: item.quantity,
+            subtotal: Number((Number(item.price) * item.quantity).toFixed(2)),
+          }))
+        : null;
+
       chargeAttempt = await this.recurringPaymentChargeRepository.save(
         this.recurringPaymentChargeRepository.create({
           recurringPaymentId: plan.id,
@@ -486,6 +662,7 @@ export class RecurringPaymentsService {
           paymentId: null,
           amount: chargeAmount,
           prorationAmount,
+          itemBreakdown,
           status: RecurringPaymentChargeStatus.PENDING,
           failureReason: null,
         }),
@@ -555,7 +732,11 @@ export class RecurringPaymentsService {
       plan.occurrences = (plan.occurrences ?? 0) + 1;
       plan.pendingProrationAmount = null;
       plan.prorationBaseAmount = null;
-      const nextRunAt = this.computeNextRunAt(plan.interval, scheduledFor);
+      const nextRunAt = this.computeNextRunAt(
+        plan.interval,
+        scheduledFor,
+        plan.billingAnchorDay,
+      );
 
       if (plan.maxOccurrences !== null && plan.occurrences >= plan.maxOccurrences) {
         plan.status = RecurringPaymentStatus.CANCELLED;
