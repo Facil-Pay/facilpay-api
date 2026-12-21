@@ -42,6 +42,25 @@ interface SettlementStatementRow {
   adjustments: number;
 }
 
+export interface InstantPayoutFeeConfig {
+  fixedFee: number;
+  feeBps: number;
+  dailyLimit: number;
+}
+
+export interface InstantPayoutPreview {
+  currency: string;
+  availableBalance: number;
+  requestedAmount: number | null;
+  payoutAmount: number;
+  feeAmount: number;
+  totalDebit: number;
+  dailyLimit: number;
+  dailyUsed: number;
+  dailyRemaining: number;
+  feeConfig: InstantPayoutFeeConfig;
+}
+
 @Injectable()
 export class SettlementsService {
   private readonly logger = new Logger(SettlementsService.name);
@@ -77,6 +96,10 @@ export class SettlementsService {
           'false',
         ),
       ).toLowerCase() === 'true';
+  }
+
+  private round(amount: number): number {
+    return Math.round((amount + Number.EPSILON) * 100) / 100;
   }
 
   async preview(merchantId: string) {
@@ -468,6 +491,306 @@ export class SettlementsService {
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // Instant payouts
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Admin: configure the instant payout fee (fixed + bps) and daily limit for a merchant.
+   */
+  async setInstantPayoutConfig(
+    merchantId: string,
+    currency: string,
+    config: Partial<InstantPayoutFeeConfig>,
+    actorId?: string,
+  ): Promise<InstantPayoutFeeConfig> {
+    if (config.fixedFee !== undefined && Number(config.fixedFee) < 0) {
+      throw new BadRequestException('fixedFee must be non-negative');
+    }
+    if (config.feeBps !== undefined && (Number(config.feeBps) < 0 || Number(config.feeBps) > 10000)) {
+      throw new BadRequestException('feeBps must be between 0 and 10000');
+    }
+    if (config.dailyLimit !== undefined && Number(config.dailyLimit) < 0) {
+      throw new BadRequestException('dailyLimit must be non-negative');
+    }
+
+    let settlementConfig = await this.configRepo.findOneBy({ userId: merchantId, currency });
+    if (!settlementConfig) {
+      settlementConfig = this.configRepo.create({
+        userId: merchantId,
+        currency,
+        schedule: SettlementSchedule.DAILY,
+      });
+    }
+
+    if (config.fixedFee !== undefined) {
+      settlementConfig.instantPayoutFixedFee = Number(config.fixedFee);
+    }
+    if (config.feeBps !== undefined) {
+      settlementConfig.instantPayoutFeeBps = Number(config.feeBps);
+    }
+    if (config.dailyLimit !== undefined) {
+      settlementConfig.instantPayoutDailyLimit = Number(config.dailyLimit);
+    }
+
+    const saved = await this.configRepo.save(settlementConfig);
+
+    await this.auditLogsService.record({
+      actorId: actorId ?? merchantId,
+      actorType: actorId ? 'admin' : 'user',
+      action: 'instant_payout.config_updated',
+      resourceType: 'merchant_settlement_config',
+      resourceId: saved.id,
+      metadata: {
+        merchantId,
+        currency,
+        fixedFee: Number(saved.instantPayoutFixedFee || 0),
+        feeBps: Number(saved.instantPayoutFeeBps || 0),
+        dailyLimit: Number(saved.instantPayoutDailyLimit || 0),
+      },
+    });
+
+    return this.toInstantFeeConfig(saved);
+  }
+
+  async getInstantPayoutConfig(merchantId: string, currency: string): Promise<InstantPayoutFeeConfig> {
+    const config = await this.configRepo.findOneBy({ userId: merchantId, currency });
+    return this.toInstantFeeConfig(config);
+  }
+
+  private toInstantFeeConfig(config: MerchantSettlementConfig | null): InstantPayoutFeeConfig {
+    return {
+      fixedFee: Number(config?.instantPayoutFixedFee || 0),
+      feeBps: Number(config?.instantPayoutFeeBps || 0),
+      dailyLimit: Number(config?.instantPayoutDailyLimit || 0),
+    };
+  }
+
+  private computeInstantFee(amount: number, feeConfig: InstantPayoutFeeConfig): number {
+    const bpsFee = (amount * feeConfig.feeBps) / 10000;
+    return this.round(Math.max(0, feeConfig.fixedFee + bpsFee));
+  }
+
+  private async getAvailableBalance(
+    manager: EntityManager,
+    merchantId: string,
+    currency: string,
+  ): Promise<number> {
+    const config = await manager.findOneBy(MerchantSettlementConfig, { userId: merchantId, currency });
+    if (!config) return 0;
+    const calculation = await this.calculateSettlement(manager, config);
+    return this.round(Math.max(0, calculation.totalAmount - calculation.reservedAmount));
+  }
+
+  private async getInstantPayoutUsedToday(
+    manager: EntityManager,
+    merchantId: string,
+    currency: string,
+  ): Promise<number> {
+    const startOfDay = new Date();
+    startOfDay.setUTCHours(0, 0, 0, 0);
+
+    const rows = await manager
+      .createQueryBuilder(Settlement, 's')
+      .select('COALESCE(SUM(s.totalAmount), 0)', 'total')
+      .where('s.merchantId = :merchantId', { merchantId })
+      .andWhere('s.currency = :currency', { currency })
+      .andWhere('s.instant = true')
+      .andWhere('s.status IN (:...statuses)', {
+        statuses: [SettlementStatus.PENDING, SettlementStatus.COMPLETED],
+      })
+      .andWhere('s.processedAt >= :startOfDay', { startOfDay })
+      .getRawOne<{ total: string }>();
+
+    return this.round(Number(rows?.total || 0));
+  }
+
+  /**
+   * Preview an instant payout: shows available balance, fee and net payout before confirming.
+   */
+  async previewInstantPayout(
+    merchantId: string,
+    currency: string,
+    requestedAmount?: number,
+  ): Promise<InstantPayoutPreview> {
+    return this.dataSource.transaction('REPEATABLE READ', async manager => {
+      const feeConfig = this.toInstantFeeConfig(
+        await manager.findOneBy(MerchantSettlementConfig, { userId: merchantId, currency }),
+      );
+      const availableBalance = await this.getAvailableBalance(manager, merchantId, currency);
+      const dailyUsed = await this.getInstantPayoutUsedToday(manager, merchantId, currency);
+
+      const payoutAmount = requestedAmount !== undefined && requestedAmount !== null
+        ? this.round(Number(requestedAmount))
+        : availableBalance;
+
+      if (payoutAmount <= 0) {
+        throw new BadRequestException('No available balance for instant payout');
+      }
+
+      const feeAmount = this.computeInstantFee(payoutAmount, feeConfig);
+      const totalDebit = this.round(payoutAmount + feeAmount);
+
+      return {
+        currency,
+        availableBalance,
+        requestedAmount: requestedAmount !== undefined && requestedAmount !== null ? payoutAmount : null,
+        payoutAmount,
+        feeAmount,
+        totalDebit,
+        dailyLimit: feeConfig.dailyLimit,
+        dailyUsed,
+        dailyRemaining: this.round(Math.max(0, feeConfig.dailyLimit - dailyUsed)),
+        feeConfig,
+      };
+    });
+  }
+
+  /**
+   * Execute an instant payout. Atomically locks the merchant config row (same pattern as
+   * scheduled settlements) so instant and scheduled settlements cannot double-spend balance.
+   */
+  async createInstantPayout(
+    merchantId: string,
+    currency: string,
+    requestedAmount?: number,
+    destinationId?: string,
+  ): Promise<Settlement> {
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      // Lock the merchant config row to serialize with scheduled settlement runs.
+      const lockedConfig = await queryRunner.manager
+        .createQueryBuilder(MerchantSettlementConfig, 'config')
+        .setLock('pessimistic_write')
+        .where('config.userId = :merchantId', { merchantId })
+        .andWhere('config.currency = :currency', { currency })
+        .getOne();
+
+      if (!lockedConfig) {
+        throw new BadRequestException('Settlement configuration not found for this currency');
+      }
+
+      const merchant = await this.usersService.findOne(merchantId);
+      if (merchant?.status === 'SUSPENDED') {
+        throw new ForbiddenException('Suspended merchants cannot request instant payouts');
+      }
+
+      const resolvedDestinationId = destinationId ?? lockedConfig.destinationId;
+      if (!resolvedDestinationId) {
+        throw new BadRequestException('A verified payout destination is required for instant payout');
+      }
+      await this.getEligibleDestination(merchantId, resolvedDestinationId, currency);
+
+      const feeConfig = this.toInstantFeeConfig(lockedConfig);
+      const availableBalance = await this.getAvailableBalance(queryRunner.manager, merchantId, currency);
+
+      const payoutAmount = requestedAmount !== undefined && requestedAmount !== null
+        ? this.round(Number(requestedAmount))
+        : availableBalance;
+
+      if (payoutAmount <= 0) {
+        throw new BadRequestException('No available balance for instant payout');
+      }
+
+      const feeAmount = this.computeInstantFee(payoutAmount, feeConfig);
+      const totalDebit = this.round(payoutAmount + feeAmount);
+
+      if (totalDebit > availableBalance) {
+        throw new BadRequestException(
+          `Insufficient available balance: need ${totalDebit} (payout ${payoutAmount} + fee ${feeAmount}), have ${availableBalance}`,
+        );
+      }
+
+      const dailyUsed = await this.getInstantPayoutUsedToday(queryRunner.manager, merchantId, currency);
+      if (feeConfig.dailyLimit > 0 && this.round(dailyUsed + payoutAmount) > feeConfig.dailyLimit) {
+        throw new BadRequestException(
+          `Daily instant payout limit exceeded: limit ${feeConfig.dailyLimit}, used ${dailyUsed}, requested ${payoutAmount}`,
+        );
+      }
+
+      const calculation = await this.calculateSettlement(queryRunner.manager, lockedConfig);
+      const completedPayments = calculation.payments;
+
+      const settlement = queryRunner.manager.create(Settlement, {
+        merchantId,
+        schedule: lockedConfig.schedule,
+        totalAmount: payoutAmount,
+        reservedAmount: 0,
+        netAmount: payoutAmount,
+        currency,
+        payoutDestinationId: resolvedDestinationId,
+        paymentIds: completedPayments.map((p) => p.id),
+        processedAt: new Date(),
+        status: SettlementStatus.PENDING,
+        instant: true,
+        instantFeeAmount: feeAmount,
+      });
+
+      const savedSettlement = await queryRunner.manager.save(settlement);
+
+      // Record payout and fee as balanced ledger entries.
+      const lines = [
+        {
+          merchantId,
+          currency,
+          account: LedgerAccount.AVAILABLE,
+          amount: -totalDebit,
+          referenceType: LedgerReferenceType.SETTLEMENT,
+          referenceId: savedSettlement.id,
+        },
+        {
+          merchantId,
+          currency,
+          account: LedgerAccount.PAYOUT,
+          amount: payoutAmount,
+          referenceType: LedgerReferenceType.SETTLEMENT,
+          referenceId: savedSettlement.id,
+        },
+      ];
+      if (feeAmount > 0) {
+        lines.push({
+          merchantId,
+          currency,
+          account: LedgerAccount.FEE,
+          amount: feeAmount,
+          referenceType: LedgerReferenceType.SETTLEMENT,
+          referenceId: savedSettlement.id,
+        });
+      }
+
+      await appendLedgerTransaction(queryRunner.manager, { lines });
+
+      if (completedPayments.length > 0) {
+        await queryRunner.manager.update(
+          Payment,
+          { id: In(completedPayments.map((p) => p.id)) },
+          { settlementId: savedSettlement.id },
+        );
+      }
+
+      lockedConfig.lastSettledAt = new Date();
+      await queryRunner.manager.save(lockedConfig);
+
+      savedSettlement.status = SettlementStatus.COMPLETED;
+      await queryRunner.manager.save(savedSettlement);
+
+      await queryRunner.commitTransaction();
+
+      await this.dispatchSettlementEvents(savedSettlement, completedPayments.length, null);
+      await this.sendSettlementEmail(merchantId, savedSettlement, payoutAmount);
+
+      return savedSettlement;
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { timeZone: 'UTC' })
   async runDailySettlements(): Promise<void> {
     await this.processSettlementsForSchedule(SettlementSchedule.DAILY);
@@ -604,211 +927,3 @@ export class SettlementsService {
     }
 
     const totalAmount = settlements.reduce(
-      (sum, s) => sum + Number(s.totalAmount),
-      0,
-    );
-
-    return {
-      settlementsCreated: settlements.length,
-      totalAmount,
-      settlements,
-    };
-  }
-
-  private async processMerchantSettlement(
-    config: MerchantSettlementConfig,
-  ): Promise<Settlement | null> {
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
-    try {
-      // Acquire exclusive row lock on the config row to prevent concurrent settlement runs
-      const lockedConfig = await queryRunner.manager
-        .createQueryBuilder(MerchantSettlementConfig, 'config')
-        .setLock('pessimistic_write')
-        .where('config.id = :id', { id: config.id })
-        .getOne();
-
-      if (!lockedConfig) {
-        await queryRunner.rollbackTransaction();
-        return null;
-      }
-
-      const merchant = await this.usersService.findOne(lockedConfig.userId);
-      if (merchant.status === 'SUSPENDED') {
-        await queryRunner.rollbackTransaction();
-        this.logger.warn(`Skipping settlement for suspended merchant ${lockedConfig.userId}`);
-        return null;
-      }
-
-      if (!lockedConfig.destinationId) {
-        throw new BadRequestException('A verified payout destination is required for settlement');
-      }
-      await this.getEligibleDestination(
-        lockedConfig.userId,
-        lockedConfig.destinationId,
-        lockedConfig.currency,
-      );
-
-      const calculation = await this.calculateSettlement(queryRunner.manager, lockedConfig);
-      const { payments: completedPayments, totalAmount, reservedAmount, netAmount } = calculation;
-      if (completedPayments.length === 0 || totalAmount <= 0) {
-        await queryRunner.rollbackTransaction();
-        return null;
-      }
-      const reserveDays = lockedConfig.reserveDays || 0;
-      // Calculate release date
-      const reservedReleaseAt = reserveDays > 0 
-        ? new Date(Date.now() + reserveDays * 24 * 60 * 60 * 1000)
-        : null;
-
-      const settlement = queryRunner.manager.create(Settlement, {
-        merchantId: lockedConfig.userId,
-        schedule: lockedConfig.schedule,
-        totalAmount,
-        reservedAmount,
-        reservedReleaseAt,
-        netAmount,
-        currency: lockedConfig.currency,
-        payoutDestinationId: lockedConfig.destinationId,
-        paymentIds: completedPayments.map((p) => p.id),
-        processedAt: new Date(),
-        status: SettlementStatus.PENDING,
-      });
-
-      const savedSettlement = await queryRunner.manager.save(settlement);
-
-      if (totalAmount > 0) {
-        await appendLedgerTransaction(queryRunner.manager, {
-          lines: [
-            {
-              merchantId: savedSettlement.merchantId,
-              currency: savedSettlement.currency,
-              account: LedgerAccount.AVAILABLE,
-              amount: -totalAmount,
-              referenceType: LedgerReferenceType.SETTLEMENT,
-              referenceId: savedSettlement.id,
-            },
-            {
-              merchantId: savedSettlement.merchantId,
-              currency: savedSettlement.currency,
-              account: LedgerAccount.PAYOUT,
-              amount: totalAmount,
-              referenceType: LedgerReferenceType.SETTLEMENT,
-              referenceId: savedSettlement.id,
-            },
-          ],
-        });
-      }
-
-      await queryRunner.manager.update(
-        Payment,
-        { id: In(completedPayments.map((p) => p.id)) },
-        { settlementId: savedSettlement.id },
-      );
-
-      lockedConfig.lastSettledAt = new Date();
-      
-      // Update total reserved amount
-      if (reservedAmount > 0) {
-        lockedConfig.totalReservedAmount = Number(lockedConfig.totalReservedAmount || 0) + reservedAmount;
-      }
-      
-      await queryRunner.manager.save(lockedConfig);
-
-      // Mark settlement as completed
-      savedSettlement.status = SettlementStatus.COMPLETED;
-      await queryRunner.manager.save(savedSettlement);
-
-      await queryRunner.commitTransaction();
-
-      // Send webhook and persist event (outside transaction)
-      await this.dispatchSettlementEvents(savedSettlement, completedPayments.length, null);
-
-      // Send email outside the transaction (non-critical operation)
-      await this.sendSettlementEmail(lockedConfig.userId, savedSettlement, totalAmount);
-
-      return savedSettlement;
-    } catch (error) {
-      // Log failed settlement
-      const userId = config.userId;
-      const errorMessage = error instanceof Error ? error.message : String(error);
-
-      // Create a failed settlement record if possible
-      try {
-        const failedSettlement = this.settlementRepo.create({
-          merchantId: userId,
-          schedule: config.schedule,
-          totalAmount: 0,
-          currency: config.currency,
-          paymentIds: [],
-          processedAt: new Date(),
-          status: SettlementStatus.FAILED,
-          failureReason: errorMessage,
-        });
-        const savedFailed = await this.settlementRepo.save(failedSettlement);
-        await this.dispatchSettlementEvents(savedFailed, 0, errorMessage);
-      } catch {
-        // Ignore - we're already in an error state
-      }
-
-      await queryRunner.rollbackTransaction();
-      throw error;
-    } finally {
-      await queryRunner.release();
-    }
-  }
-
-  private async dispatchSettlementEvents(
-    settlement: Settlement,
-    paymentCount: number,
-    failureReason: string | null,
-  ): Promise<void> {
-    const payload = {
-      settlementId: settlement.id,
-      amount: String(settlement.totalAmount),
-      currency: settlement.currency,
-      paymentCount,
-      stellarTransactionHash: settlement.stellarTransactionHash,
-      failureReason,
-    };
-
-    // Persist domain event
-    this.eventsService.emit(settlement.merchantId, 'settlement.created', payload);
-
-    if (settlement.status === SettlementStatus.COMPLETED) {
-      this.eventsService.emit(settlement.merchantId, 'settlement.completed', payload);
-    } else if (settlement.status === SettlementStatus.FAILED) {
-      this.eventsService.emit(settlement.merchantId, 'settlement.failed', payload);
-    }
-
-    // Dispatch webhook
-    const event = settlement.status === SettlementStatus.COMPLETED
-      ? 'settlement.completed'
-      : settlement.status === SettlementStatus.FAILED
-        ? 'settlement.failed'
-        : 'settlement.created';
-
-    await this.webhooksService.dispatchEventToMerchant(settlement.merchantId, event, payload);
-  }
-
-  private async sendSettlementEmail(
-    userId: string,
-    settlement: Settlement,
-    totalAmount: number,
-  ): Promise<void> {
-    try {
-      const user = await this.usersService.findOne(userId);
-      if (!user?.email) return;
-
-      await this.mailService.sendSettlementNotification(
-        user.email,
-        settlement,
-        totalAmount,
-      );
-    } catch {
-      // non-critical — settlement is already persisted
-    }
-  }
-}
