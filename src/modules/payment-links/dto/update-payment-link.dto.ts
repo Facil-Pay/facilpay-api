@@ -10,6 +10,7 @@ import {
   IsArray,
   ValidateNested,
   IsEnum,
+  IsUUID,
   Matches,
   ArrayMinSize,
   ArrayMaxSize,
@@ -126,5 +127,13 @@ export class UpdatePaymentLinkDto {
   @IsOptional()
   @ApiPropertyOptional({ example: 'https://merchant.example.com/cancelled', maxLength: 2048 })
   cancelUrl?: string | null;
+
+  @IsUUID('4')
+  @IsOptional()
+  @ApiPropertyOptional({
+    description: 'Storefront to associate with this payment link.',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  storefrontId?: string;
 }
 

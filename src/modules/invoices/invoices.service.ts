@@ -9,6 +9,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -33,6 +34,7 @@ import { WebhooksService } from '../webhooks/webhooks.service';
 import { MerchantSettings } from '../merchants/entities/merchant-settings.entity';
 import { serializeInvoice } from '../webhooks/payload-serializers/invoice.serializer';
 import { generateStandaloneInvoicePdf } from '../payments/export/invoice.generator';
+import { StorefrontsService } from '../merchants/storefronts.service';
 
 const money = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 
@@ -51,9 +53,17 @@ export class InvoicesService {
     private readonly paymentsService: PaymentsService,
     private readonly configService: ConfigService,
     private readonly webhooksService: WebhooksService,
+    @Optional()
+    private readonly storefrontsService?: StorefrontsService,
   ) {}
 
   async create(merchantId: string, dto: CreateInvoiceDto, actorId = merchantId): Promise<Invoice> {
+    if (dto.storefrontId && !this.storefrontsService) {
+      throw new BadRequestException('Storefront selection is unavailable');
+    }
+    const storefrontId = this.storefrontsService
+      ? await this.storefrontsService.resolveStorefrontId(merchantId, dto.storefrontId)
+      : null;
     const runner = this.dataSource.createQueryRunner();
     await runner.connect();
     await runner.startTransaction();
@@ -76,6 +86,7 @@ export class InvoicesService {
       const customer = await runner.manager.findOne(Customer, { where: { merchantId, email: dto.customerEmail.trim().toLowerCase() } });
       const invoice = runner.manager.create(Invoice, {
         merchantId,
+        storefrontId,
         number,
         customerEmail: dto.customerEmail.trim().toLowerCase(),
         ccEmails: normalizeEmails(dto.ccEmails ?? customer?.ccEmails),
@@ -126,12 +137,20 @@ export class InvoicesService {
   }
 
   async update(merchantId: string, id: string, dto: UpdateInvoiceDto, actorId = merchantId): Promise<Invoice> {
+    if (dto.storefrontId && !this.storefrontsService) {
+      throw new BadRequestException('Storefront selection is unavailable');
+    }
+    const storefrontId =
+      dto.storefrontId !== undefined && this.storefrontsService
+        ? await this.storefrontsService.resolveStorefrontId(merchantId, dto.storefrontId)
+        : undefined;
     return this.dataSource.transaction(async manager => {
     const invoice = await manager.findOne(Invoice, { where: { id, merchantId }, lock: { mode: 'pessimistic_write' } });
     if (!invoice) throw new NotFoundException('Invoice not found');
     invoice.lineItems = await manager.find(InvoiceLineItem, { where: { invoiceId: id } });
     invoice.draftedBy ??= actorId;
     invoice.lastEditedBy = actorId;
+    if (storefrontId !== undefined) invoice.storefrontId = storefrontId;
     this.assertDraft(invoice);
     invoice.approvedBy = null;
     if (dto.earlyPaymentDiscount !== undefined) invoice.earlyPaymentDiscount = dto.earlyPaymentDiscount;
@@ -208,6 +227,9 @@ export class InvoicesService {
       currency: invoice.currency,
       dueDate: invoice.dueDate.toISOString(),
       payUrl: `${baseUrl.replace(/\/$/, '')}/v1/public/invoices/${invoice.publicToken}`,
+      branding: this.storefrontsService
+        ? await this.storefrontsService.getBranding(merchantId, invoice.storefrontId)
+        : undefined,
     });
     await this.dispatchInvoiceEvent('invoice.sent', invoice);
     return invoice;
@@ -251,6 +273,7 @@ export class InvoicesService {
       const totals = this.calculateTotals(source.lineItems.filter(item => item.type !== 'late_fee').map(item => ({ quantity: Number(item.quantity), unitPrice: Number(item.unitPrice) })), Number(source.taxRate));
       const invoice = runner.manager.create(Invoice, {
         merchantId,
+        storefrontId: source.storefrontId ?? null,
         number,
         ccEmails: source.ccEmails,
         bccEmails: source.bccEmails,
@@ -298,7 +321,12 @@ export class InvoicesService {
   async streamPdf(merchantId: string, id: string, response: Response): Promise<void> {
     const invoice = await this.findOne(merchantId, id);
     const invoiceNumber = await this.formatInvoiceNumber(merchantId, invoice.number);
-    const document = generateStandaloneInvoicePdf({ invoice: { ...invoice, ...invoicePrice(invoice) } });
+    const document = generateStandaloneInvoicePdf({
+      invoice: { ...invoice, ...invoicePrice(invoice) },
+      branding: this.storefrontsService
+        ? await this.storefrontsService.getBranding(merchantId, invoice.storefrontId)
+        : undefined,
+    });
     response.setHeader('Content-Type', 'application/pdf');
     response.setHeader(
       'Content-Disposition',
@@ -455,6 +483,9 @@ export class InvoicesService {
           payUrl: baseUrl.replace(/\/$/, '') + '/v1/public/invoices/' + invoice.publicToken,
           ccEmails: invoice.ccEmails, bccEmails: invoice.bccEmails,
           lateFeeAmount: invoice.lineItems?.find(item => item.type === 'late_fee')?.amount,
+          branding: this.storefrontsService
+            ? await this.storefrontsService.getBranding(invoice.merchantId, invoice.storefrontId)
+            : undefined,
         }, 'invoice-reminder-' + invoice.id + '-' + key.replace(/:/g, '-'));
         // Update just the reminder marker, never overwrite a concurrent payment or fee.
         await this.invoiceRepository.createQueryBuilder().update(Invoice)

@@ -5,6 +5,7 @@ import {
   GoneException,
   BadRequestException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -28,6 +29,7 @@ import { AppLogger } from '../logger/logger.service';
 import type { Logger } from 'pino';
 import { UsersService } from '../users/users.service';
 import { MerchantsService } from '../merchants/merchants.service';
+import { StorefrontsService } from '../merchants/storefronts.service';
 
 export interface UtmParams {
   utmSource?: string | null;
@@ -104,6 +106,8 @@ export class PaymentLinksService {
     appLogger: AppLogger,
     private readonly usersService: UsersService,
     private readonly merchantsService: MerchantsService,
+    @Optional()
+    private readonly storefrontsService?: StorefrontsService,
   ) {
     this.logger = appLogger.child({ module: PaymentLinksService.name });
   }
@@ -114,7 +118,10 @@ export class PaymentLinksService {
    * Unverified domains are never used.
    */
   async resolveHostedUrl(link: PaymentLink): Promise<string> {
-    const host = await this.merchantsService.resolveHostedHost(link.merchantId);
+    const host = await this.merchantsService.resolveHostedHost(
+      link.merchantId,
+      link.storefrontId,
+    );
     const identifier = link.slug ?? link.token;
     return `https://${host}/pay/${identifier}`;
   }
@@ -206,6 +213,12 @@ export class PaymentLinksService {
 
   async create(dto: CreatePaymentLinkDto, merchantId: string): Promise<PaymentLink> {
     await this.usersService.assertMerchantActive(merchantId);
+    if (dto.storefrontId && !this.storefrontsService) {
+      throw new BadRequestException('Storefront selection is unavailable');
+    }
+    const storefrontId = this.storefrontsService
+      ? await this.storefrontsService.resolveStorefrontId(merchantId, dto.storefrontId)
+      : null;
     if (!dto.flexibleAmount && (dto.amount === undefined || dto.amount === null)) {
       throw new BadRequestException('amount is required when flexibleAmount is not true');
     }
@@ -232,6 +245,7 @@ export class PaymentLinksService {
       token,
       slug: dto.slug ?? null,
       merchantId,
+      storefrontId,
       requiredFields: dto.requiredFields
         ? { name: dto.requiredFields.name ?? false, email: dto.requiredFields.email ?? false, phone: dto.requiredFields.phone ?? false }
         : { name: false, email: false, phone: false },
@@ -266,6 +280,7 @@ export class PaymentLinksService {
       successUrl: source.successUrl ?? undefined,
       cancelUrl: source.cancelUrl ?? undefined,
       locale: source.locale ?? undefined,
+      storefrontId: source.storefrontId ?? undefined,
       ...overrides,
       slug: overrides.slug,
     };
@@ -449,6 +464,15 @@ export class PaymentLinksService {
     }
     if (dto.locale !== undefined) {
       link.locale = this.resolveLinkLocale(dto.locale);
+    }
+    if (dto.storefrontId !== undefined) {
+      if (!this.storefrontsService) {
+        throw new BadRequestException('Storefront selection is unavailable');
+      }
+      link.storefrontId = await this.storefrontsService.resolveStorefrontId(
+        merchantId,
+        dto.storefrontId,
+      );
     }
 
     // Update required fields
