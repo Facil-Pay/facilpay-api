@@ -19,6 +19,7 @@ import {
   ApiQuery,
   ApiNotFoundResponse,
   ApiConflictResponse,
+  ApiBody,
 } from '@nestjs/swagger';
 import { RecurringPaymentsService } from './recurring-payments.service';
 import { CreateRecurringPaymentDto } from './dto/create-recurring-payment.dto';
@@ -26,6 +27,10 @@ import {
   PreviewRecurringPaymentProrationDto,
   UpdateRecurringPaymentDto,
 } from './dto/update-recurring-payment.dto';
+import {
+  CancelRecurringPaymentDto,
+  CancelRecurringPaymentPublicDto,
+} from './dto/cancel-recurring-payment.dto';
 import { RecurringPayment } from './recurring-payment.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Public } from '../auth/decorators/public.decorator';
@@ -53,11 +58,13 @@ export class RecurringPaymentsController {
   @Public()
   @ApiOperation({
     summary: 'Confirm and cancel a recurring plan as its payer',
-    description: 'Consumes a valid, unexpired cancellation token and cancels the plan once.',
+    description:
+      'Consumes a valid, unexpired cancellation token and cancels the plan once. Optionally accepts a cancellation reason and free-text feedback.',
   })
+  @ApiBody({ type: CancelRecurringPaymentPublicDto })
   @ApiOkResponse({ description: 'Plan cancelled.' })
-  cancelAsPayer(@Body('token') token: string) {
-    return this.service.cancelWithToken(token);
+  cancelAsPayer(@Body() dto: CancelRecurringPaymentPublicDto) {
+    return this.service.cancelWithToken(dto.token, dto.reason, dto.feedback);
   }
 
   @Post()
@@ -174,12 +181,21 @@ export class RecurringPaymentsController {
 
   @Post(':id/cancel')
   @ApiBearerAuth('bearer')
-  @ApiOperation({ summary: 'Cancel a recurring payment plan' })
+  @ApiOperation({
+    summary: 'Cancel a recurring payment plan',
+    description:
+      'Cancels a plan owned by the caller. Optionally accepts a cancellation reason (enum) and free-text feedback for analytics.',
+  })
   @ApiParam({ name: 'id', description: 'Recurring payment plan UUID' })
+  @ApiBody({ type: CancelRecurringPaymentDto, required: false })
   @ApiOkResponse({ description: 'Plan cancelled.', type: RecurringPayment })
   @ApiNotFoundResponse({ description: 'Plan not found.' })
   @ApiConflictResponse({ description: 'Plan is already cancelled.' })
-  cancel(@Param('id') id: string, @Request() req: any) {
-    return this.service.cancel(id, req.user.id);
+  cancel(
+    @Param('id') id: string,
+    @Body() dto: CancelRecurringPaymentDto,
+    @Request() req: any,
+  ) {
+    return this.service.cancel(id, req.user.id, dto?.reason, dto?.feedback);
   }
 }
