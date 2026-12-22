@@ -12,7 +12,11 @@ import { createHash, randomBytes } from 'crypto';
 import { PaymentLink, RESERVED_SLUGS, CustomField } from './payment-link.entity';
 import { PaymentLinkEvent, PaymentLinkEventType } from './entities/payment-link-event.entity';
 import { GetAnalyticsDto, AnalyticsBucketDto } from './dto/get-analytics.dto';
-import { SUPPORTED_LOCALES, DEFAULT_LOCALE, resolveLocale } from '../notifications/i18n';
+import {
+  SUPPORTED_LOCALES,
+  DEFAULT_LOCALE,
+  resolveLocaleFromAcceptLanguage,
+} from '../notifications/i18n/locale';
 import { CouponsService, calculateCouponDiscount } from '../coupons/coupons.service';
 import { CreatePaymentLinkDto } from './dto/create-payment-link.dto';
 import { UpdatePaymentLinkDto } from './dto/update-payment-link.dto';
@@ -85,7 +89,7 @@ export class PaymentLinksService {
   resolveLinkLocale(locale: string | null | undefined, acceptLanguage?: string | null): string {
     const raw = (locale ?? '').trim();
     if (raw.toLowerCase() === 'auto') {
-      return resolveLocale(acceptLanguage ?? undefined);
+      return resolveLocaleFromAcceptLanguage(acceptLanguage) ?? DEFAULT_LOCALE;
     }
     if (!raw) return DEFAULT_LOCALE;
     const normalised = raw.toLowerCase();

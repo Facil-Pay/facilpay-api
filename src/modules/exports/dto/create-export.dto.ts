@@ -7,7 +7,7 @@ import {
   IsOptional,
   IsString,
 } from 'class-validator';
-import { ExportFilters, ExportFormat, ExportType } from '../exports.service';
+import type { ExportFilters, ExportFormat, ExportType } from '../exports.service';
 
 export class CreateExportDto {
   @ApiProperty({

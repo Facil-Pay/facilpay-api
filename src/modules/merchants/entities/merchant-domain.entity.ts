@@ -3,12 +3,9 @@ import {
   CreateDateColumn,
   Entity,
   Index,
-  JoinColumn,
-  ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { Merchant } from './merchant.entity';
 
 @Entity('merchant_domains')
 @Index('UQ_merchant_domains_domain', ['domain'], { unique: true })
@@ -18,10 +15,6 @@ export class MerchantDomain {
 
   @Column({ name: 'merchant_id', type: 'uuid' })
   merchantId: string;
-
-  @ManyToOne(() => Merchant, { onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'merchant_id' })
-  merchant?: Merchant;
 
   @Column({ type: 'varchar', length: 255 })
   domain: string;
