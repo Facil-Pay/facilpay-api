@@ -31,6 +31,8 @@
     "@aws-sdk/client-eventbridge": "^3.0.0",
     "@aws-sdk/client-sqs": "^3.0.0",
     "@aws-sdk/client-sts": "^3.0.0",
+    "@bull-board/api": "^9.15.0",
+    "@bull-board/express": "^9.15.0",
     "@nestjs-modules/mailer": "^2.3.7",
     "@nestjs/axios": "^4.0.1",
     "@nestjs/bullmq": "^11.0.4",
@@ -45,10 +47,12 @@
     "@nestjs/swagger": "^11.2.5",
     "@nestjs/throttler": "^6.5.0",
     "@nestjs/typeorm": "^11.0.0",
+    "@node-saml/node-saml": "^5.1.0",
     "@simplewebauthn/server": "^14.0.3",
     "@stellar/stellar-sdk": "^14.6.1",
     "@types/bcrypt": "^6.0.0",
     "@types/passport-jwt": "^4.0.1",
+    "@xmldom/xmldom": "^0.8.11",
     "axios": "^1.18.0",
     "bcrypt": "^6.0.0",
     "bullmq": "^5.79.2",
@@ -70,9 +74,7 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "swagger-ui-express": "^5.0.1",
-    "typeorm": "^0.3.28",
-    "@node-saml/node-saml": "^5.1.0",
-    "@xmldom/xmldom": "^0.8.11"
+    "typeorm": "^0.3.28"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
