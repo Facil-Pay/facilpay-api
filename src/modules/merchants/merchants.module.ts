@@ -14,16 +14,21 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { MerchantLimit } from './entities/merchant-limit.entity';
 import { MerchantLimitsService } from './merchant-limits.service';
 import { Payment } from '../payments/payment.entity';
+import { MerchantDomain } from './entities/merchant-domain.entity';
+import { PayoutDestination } from '../settlements/entities/payout-destination.entity';
+import { StellarAsset } from '../stellar/entities/stellar-asset.entity';
+import { MerchantStellarTomlService } from './merchant-stellar-toml.service';
+import { PublicMerchantsController } from './public-merchants.controller';
 
 @Module({
   imports: [
     ConfigModule,
     MerchantSecurityModule,
-    TypeOrmModule.forFeature([MerchantGeoRestriction, MerchantIpAllowlist, MerchantOnboarding, MerchantLimit, Payment, MerchantSettings]),
+    TypeOrmModule.forFeature([MerchantGeoRestriction, MerchantIpAllowlist, MerchantOnboarding, MerchantLimit, Payment, MerchantSettings, MerchantDomain, PayoutDestination, StellarAsset]),
     AuditLogsModule,
   ],
-  controllers: [MerchantsController],
-  providers: [MerchantsService, GeoLookupService, MerchantLimitsService],
+  controllers: [MerchantsController, PublicMerchantsController],
+  providers: [MerchantsService, GeoLookupService, MerchantLimitsService, MerchantStellarTomlService],
   exports: [MerchantsService, GeoLookupService, MerchantLimitsService],
 })
 export class MerchantsModule { }

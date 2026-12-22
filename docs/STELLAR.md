@@ -560,3 +560,89 @@ Migration `AddPaymentAttempts1793000000000` creates the `payment_attempts`
 table (`txHash`, `asset`, `amount`, `outcome`, `reason`, indexed by
 `paymentId`, with a unique constraint on `(paymentId, txHash)`); the revert
 drops the table.
+
+## SEP-1 stellar.toml for merchant domains
+
+Merchants with a verified custom domain can publish a [SEP-1](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0001.md) `stellar.toml`. Wallets then show the merchant's identity when paying their accounts.
+
+```
+GET /v1/public/merchants/:id/stellar.toml[?domain=pay.acme.com]
+```
+
+- Public, no authentication. The response is `text/plain; charset=utf-8` with `Access-Control-Allow-Origin: *`, as SEP-1 requires, whatever the API's CORS allowlist says. It is cached for 5 minutes (`Cache-Control: public, max-age=300`).
+- `domain` picks one of the merchant's verified domains; the default is the first verified domain. If the merchant has no verified domain, or `domain` is not verified, the response is `404`.
+- The network follows `STELLAR_NETWORK`: `PUBLIC` uses the mainnet passphrase and `status = "live"`; anything else uses testnet and `status = "test"`.
+
+### What is included (verified data only)
+
+| Field | Source | Included when |
+| --- | --- | --- |
+| `VERSION` | Constant `2.7.0` | Always |
+| `NETWORK_PASSPHRASE` | `STELLAR_NETWORK` | Always |
+| `ACCOUNTS` | Payout destinations | Email-verified (`verifiedAt` set) and past the 24-hour cooling-off period |
+| `ORG_URL` | Custom domain | DNS TXT-verified domain, as `https://<domain>` |
+| `ORG_NAME`, `ORG_DBA` | Legal / business name | Onboarding `approved` and not awaiting re-review |
+| `ORG_PHYSICAL_ADDRESS` | Business address | Same as above |
+| `ORG_PHONE_NUMBER` | Support phone | Same as above, and it normalizes to E.164 |
+| `ORG_SUPPORT_EMAIL` | Support email | Same as above |
+| `ORG_OFFICIAL_EMAIL` | Business email | Same as above, and the email is on the verified domain or one of its subdomains |
+| `[[CURRENCIES]]` | Accepted assets | Trustline confirmed, and the issuer is one of `ACCOUNTS` |
+
+Third-party assets the merchant only accepts, such as USDC, are not listed. Wallets attribute those through their issuer's own `home_domain`, and SEP-1 validators flag currencies whose issuer is not controlled by the domain. Every value is validated before it is written: invalid accounts, URLs, emails or phone numbers are dropped, never emitted. Text is escaped, so profile content cannot inject TOML keys. The output is under the SEP-1 100KB limit.
+
+Example:
+
+```toml
+VERSION = "2.7.0"
+NETWORK_PASSPHRASE = "Public Global Stellar Network ; September 2015"
+ACCOUNTS = ["GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ"]
+
+[DOCUMENTATION]
+ORG_NAME = "Acme Corp Ltd"
+ORG_DBA = "Acme"
+ORG_URL = "https://pay.acme.com"
+ORG_PHONE_NUMBER = "+14155552671"
+ORG_SUPPORT_EMAIL = "support@acme.com"
+
+[[CURRENCIES]]
+code = "ACME"
+issuer = "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ"
+status = "live"
+```
+
+### Serving it at `/.well-known/stellar.toml` on your domain
+
+SEP-1 clients fetch `https://<your-domain>/.well-known/stellar.toml` and require HTTPS. Proxy that path to FacilPay rather than redirecting: not every client follows redirects, and the file must appear to be served from your domain. Replace `MERCHANT_ID` and the domain.
+
+**nginx**
+
+```nginx
+location = /.well-known/stellar.toml {
+    proxy_pass https://api.facilpay.com/v1/public/merchants/MERCHANT_ID/stellar.toml?domain=pay.acme.com;
+    proxy_set_header Host api.facilpay.com;
+    proxy_ssl_server_name on;
+    add_header Access-Control-Allow-Origin * always;
+}
+```
+
+**Cloudflare Worker** (route `pay.acme.com/.well-known/stellar.toml`)
+
+```js
+export default {
+  async fetch() {
+    const res = await fetch('https://api.facilpay.com/v1/public/merchants/MERCHANT_ID/stellar.toml?domain=pay.acme.com');
+    return new Response(res.body, {
+      status: res.status,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+    });
+  },
+};
+```
+
+**Static hosting** (Vercel, Netlify, S3): fetch the file in your build or on a schedule and publish it at `/.well-known/stellar.toml`, served as `text/plain` with `Access-Control-Allow-Origin: *`. Re-publish it when your accounts or profile change.
+
+To link an account to the domain, set its `home_domain` (for example with a `setOptions` operation) to the domain that serves the file.
+
+Check the published file with a SEP-1 validator, or with `StellarToml.Resolver.resolve('pay.acme.com')` from `@stellar/stellar-sdk`.
+
+Schema: migration `1795600000000-CreateMerchantDomains` creates the `merchant_domains` table that the custom-domain feature relies on; `npm run migrate:revert` drops it. Unit coverage: `src/modules/merchants/merchant-stellar-toml.service.spec.ts`, which lints the output against SEP-1 with the same `toml` parser the Stellar SDK uses. HTTP coverage: `test/stellar-toml.e2e-spec.ts`.
