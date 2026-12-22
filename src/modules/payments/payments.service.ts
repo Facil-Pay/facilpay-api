@@ -68,6 +68,13 @@ import { EventsService } from '../events/events.service';
 import { Customer } from '../customers/customer.entity';
 import { CustomersService } from '../customers/customers.service';
 import { resolveCustomerForMerchant } from '../customers/customer-ownership';
+import { normalizeCountryCode } from '../merchants/country-code';
+
+/** Server-derived facts about the request that created a payment (never client-supplied). */
+export interface PaymentCreationContext {
+  /** Payer country from the geo lookup done at creation time. */
+  payerCountry?: string | null;
+}
 
 const DEFAULT_PAYMENT_EXPIRY_SECONDS = 1800;
 const DEFAULT_MAX_REFUNDS_PER_PAYMENT = 20;
@@ -290,6 +297,7 @@ export class PaymentsService {
     recurringPaymentId?: string,
     invoiceId?: string,
     authenticatedMerchantId?: string,
+    context: PaymentCreationContext = {},
   ): Promise<Payment> {
     const queryRunner = this.dataSource.createQueryRunner();
     let limitWarnings: MerchantLimitWarning[] = [];
@@ -415,6 +423,7 @@ export class PaymentsService {
         payerLocale: createPaymentDto.payerLocale
           ? normalizeLocale(createPaymentDto.payerLocale)
           : null,
+        payerCountry: normalizeCountryCode(context.payerCountry),
         feeAmount: fee.feeAmount,
         netAmount: fee.netAmount,
         feeBreakdown: fee.feeBreakdown,

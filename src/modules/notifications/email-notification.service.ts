@@ -437,6 +437,39 @@ export class EmailNotificationService {
     });
   }
 
+  /** Warns a merchant that the mTLS client certificate on a webhook endpoint expires soon. */
+  async sendWebhookClientCertificateExpiring(data: {
+    to: string;
+    certificateId: string;
+    endpointUrl: string;
+    subject: string;
+    fingerprintSha256: string;
+    expiresAt: Date;
+    daysUntilExpiry: number;
+    manageUrl: string;
+  }): Promise<void> {
+    await this.enqueue(
+      {
+        to: data.to,
+        subject: `Webhook client certificate expires in ${data.daysUntilExpiry} days`,
+        templateName: 'merchant-webhook-client-certificate-expiring',
+        templateData: {
+          endpointUrl: data.endpointUrl,
+          certificateSubject: data.subject,
+          fingerprintSha256: data.fingerprintSha256,
+          expiryDate: data.expiresAt.toISOString().slice(0, 10),
+          daysUntilExpiry: data.daysUntilExpiry,
+          manageUrl: data.manageUrl,
+        },
+        // Same category as the other webhook endpoint emails.
+        eventType: EmailEventType.PAYMENT_RECEIVED,
+        recipientRole: 'merchant',
+      },
+      // One warning per certificate version, even if the job is retried.
+      `webhook-client-cert-expiry-${data.certificateId}-${data.expiresAt.getTime()}`,
+    );
+  }
+
   async sendApiKeyExpiryWarning(data: {
     to: string;
     keyName: string;

@@ -26,6 +26,7 @@ export enum OverpaymentPolicy {
 
 @Entity('payments')
 @Index('IDX_payments_customerId_createdAt', ['customerId', 'createdAt'])
+@Index('IDX_payments_merchantId_payerCountry', ['merchantId', 'payerCountry'])
 export class Payment {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -121,6 +122,13 @@ export class Payment {
   /** Payer's preferred email language, captured from Accept-Language at checkout. */
   @Column({ type: 'varchar', length: 10, nullable: true })
   payerLocale: string | null = null;
+
+  /**
+   * ISO 3166-1 alpha-2 payer country, resolved once by IP geo lookup when the
+   * payment is created and never looked up again. Null when unknown.
+   */
+  @Column({ type: 'varchar', length: 2, nullable: true })
+  payerCountry: string | null = null;
 
   @Column({ type: 'jsonb', nullable: true })
   metadata: Record<string, string> | null = null;
