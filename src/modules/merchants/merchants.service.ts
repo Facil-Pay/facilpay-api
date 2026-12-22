@@ -42,7 +42,6 @@ export class MerchantsService {
 
   private readonly defaultHostedHost = process.env.DEFAULT_HOSTED_CHECKOUT_HOST || 'pay.stellarpay.io';
   private readonly domainTxtPrefix = '_stellarpay-verification';
-=======
 
   async getSettings(merchantId: string): Promise<MerchantSettings | null> {
     return this.settingsRepo.findOneBy({ merchantId });
