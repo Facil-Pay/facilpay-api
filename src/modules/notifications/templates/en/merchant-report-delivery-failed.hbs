@@ -1,0 +1,22 @@
+<h2>Report delivery failed</h2>
+
+<p>Hello,</p>
+
+<p>We could not deliver a scheduled report to your {{destination}} destination after {{attempts}} attempt(s), and will not retry this file.</p>
+
+<table>
+  <tr>
+    <td><strong>File:</strong></td>
+    <td>{{fileName}}</td>
+  </tr>
+  <tr>
+    <td><strong>Last error:</strong></td>
+    <td>{{error}}</td>
+  </tr>
+  <tr>
+    <td><strong>Subscription:</strong></td>
+    <td>{{subscriptionId}}</td>
+  </tr>
+</table>
+
+<p>Check the destination settings, then run the connection test for this subscription. Later reports will still be attempted on schedule.</p>

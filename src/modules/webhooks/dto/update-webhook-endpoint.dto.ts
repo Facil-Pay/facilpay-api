@@ -2,7 +2,8 @@ import { IsUrl, IsArray, ArrayNotEmpty, IsEnum, ArrayUnique, IsOptional, IsBoole
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { WEBHOOK_EVENT_TYPES, WebhookEventType } from '../entities/webhook-endpoint.entity';
 import { SUPPORTED_API_VERSIONS, CURRENT_API_VERSION } from '../payload-serializers/registry';
-import { WEBHOOK_SIGNATURE_SCHEMES, WebhookSignatureScheme } from '../webhook-signing';
+import { WEBHOOK_SIGNATURE_SCHEMES, type WebhookSignatureScheme } from '../webhook-signing';
+import { FILTER_FIELD_NAMES, MAX_FILTER_LENGTH } from '../event-filter';
 import { IsObject } from 'class-validator';
 import { IsIn, MaxLength } from 'class-validator';
 
@@ -80,4 +81,19 @@ export class UpdateWebhookEndpointDto {
     example: 'ed25519',
   })
   signatureScheme?: WebhookSignatureScheme;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_FILTER_LENGTH)
+  @ApiPropertyOptional({
+    type: String,
+    description:
+      'Expression an event must match to be delivered: field, comparison, value, joined with AND/OR and parentheses. Fields: ' +
+      FILTER_FIELD_NAMES.join(', ') +
+      '. Use null to remove the filter.',
+    maxLength: MAX_FILTER_LENGTH,
+    nullable: true,
+    example: 'amount > 1000 AND currency = "USD"',
+  })
+  filter?: string | null;
 }

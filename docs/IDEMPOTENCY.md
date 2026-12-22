@@ -56,6 +56,10 @@ curl -X POST http://localhost:3000/payments/bulk \
 
 The request above is processed as a new bulk creation attempt. Duplicate items inside the same batch are not automatically deduplicated; each item is handled as part of the same atomic transaction, and the entire batch is rolled back if any item fails validation or processing.
 
+## Batch requests
+
+In `POST /v1/batch`, set `idempotencyKey` on each sub-request. It works like the `Idempotency-Key` header on a direct call, and must be unique within the batch. See [BATCH_REQUESTS.md](./BATCH_REQUESTS.md).
+
 ## Configuration
 
 Set the TTL in your `.env` file:

@@ -239,7 +239,7 @@ describe('WebhooksController', () => {
         from: new Date('2026-01-20T00:00:00.000Z'),
         to: new Date('2026-01-26T00:00:00.000Z'),
         events: ['payment.created'],
-      } as ReplayWebhooksDto;
+      } as unknown as ReplayWebhooksDto;
 
       const replayResponse = { jobId: 'replay-job-123' };
       mockWebhooksService.replayEvents.mockResolvedValue(replayResponse);

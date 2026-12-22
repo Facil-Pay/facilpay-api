@@ -15,6 +15,8 @@ export enum WebhookDeliveryStatus {
   SUCCESS = 'success',
   FAILED = 'failed',
   DEAD_LETTER = 'dead-letter',
+  /** Not sent because the endpoint's filter excluded the event. */
+  SKIPPED = 'skipped',
 }
 
 @Entity('webhook_deliveries')

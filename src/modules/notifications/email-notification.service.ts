@@ -465,6 +465,56 @@ export class EmailNotificationService {
     );
   }
 
+  async sendDeprecatedEndpointNotice(
+    to: string,
+    endpoints: Array<{
+      endpoint: string;
+      apiKeyId: string | null;
+      callCount: number;
+      lastUsedAt: Date;
+      sunsetAt: Date;
+      link: string;
+    }>,
+  ): Promise<void> {
+    await this.enqueue({
+      to,
+      subject: 'Action required: you are using API endpoints that will be removed',
+      templateName: 'merchant-deprecated-endpoints',
+      templateData: {
+        endpoints: endpoints.map((entry) => ({
+          endpoint: entry.endpoint,
+          credential: entry.apiKeyId ?? 'Signed-in session',
+          callCount: entry.callCount,
+          lastUsed: entry.lastUsedAt.toISOString().slice(0, 10),
+          sunset: entry.sunsetAt.toISOString().slice(0, 10),
+          link: entry.link,
+        })),
+      },
+      eventType: EmailEventType.DEPRECATED_ENDPOINT_USAGE,
+      recipientRole: 'merchant',
+    });
+  }
+
+  async sendReportDeliveryFailed(
+    to: string,
+    data: {
+      destination: string;
+      fileName: string;
+      attempts: number;
+      error: string;
+      subscriptionId: string;
+    },
+  ): Promise<void> {
+    await this.enqueue({
+      to,
+      subject: `Report delivery failed: ${data.fileName}`,
+      templateName: 'merchant-report-delivery-failed',
+      templateData: data,
+      eventType: EmailEventType.REPORT_DELIVERY_FAILED,
+      recipientRole: 'merchant',
+    });
+  }
+
   async sendMerchantReport(
     to: string,
     summary: ReportSummary,

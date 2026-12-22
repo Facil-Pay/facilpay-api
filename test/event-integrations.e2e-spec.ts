@@ -100,6 +100,26 @@ describe('Event integrations HTTP endpoints (e2e)', () => {
     expect(queue.add).toHaveBeenCalledWith('deliver', expect.objectContaining({ payload: expect.objectContaining({ version: '2026-10-01', eventId: 'event-id' }) }), expect.objectContaining({ attempts: 6 }));
   });
 
+  it('validates endpoint filters and only delivers matching events', async () => {
+    const save = (method: 'post' | 'patch', path: string, body: object) =>
+      request(app.getHttpServer())[method](path).set('Authorization', 'Bearer merchant-session').send(body);
+    const endpoint = { url: 'https://merchant.example/hook', events: ['refund.issued'] };
+    await save('post', '/v1/webhooks', { ...endpoint, filter: 'merchantId = "x"' }).expect(400)
+      .expect(({ body }) => expect(body.message).toContain('unknown field'));
+    const created = await save('post', '/v1/webhooks', { ...endpoint, filter: 'amount > 1000 AND currency = "USD"' }).expect(201);
+    expect(created.body.filter).toBe('amount > 1000 AND currency = "USD"');
+
+    const dispatch = (amount: number) => app.get(WebhooksService).dispatchEventToMerchant(merchantId, 'refund.issued', { refund: { amount }, payment: { currency: 'USD' } });
+    queue.add.mockClear();
+    await dispatch(1000);
+    expect(queue.add).not.toHaveBeenCalled();
+    await dispatch(1001);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    await save('patch', `/v1/webhooks/${created.body.id}`, { filter: null }).expect(200);
+    await dispatch(1);
+    expect(queue.add).toHaveBeenCalledTimes(2);
+  });
+
   it('subscribes, polls samples and unsubscribes with API key authentication', async () => {
     await request(app.getHttpServer()).post('/v1/hooks/subscribe').send({}).expect(401);
     const response = await request(app.getHttpServer()).post('/v1/hooks/subscribe').set('X-API-Key', 'unsigned-key')

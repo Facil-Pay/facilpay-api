@@ -62,6 +62,7 @@ POST /v1/webhooks
 | -------- | ---------- | -------- | -------------------------------------------------------- |
 | `url`    | `string`   | Yes      | HTTPS URL that will receive POST requests                |
 | `events` | `string[]` | Yes      | One or more supported event types to subscribe to        |
+| `filter` | `string`   | No       | Deliver only matching events. See [Event Filters](#event-filters) |
 
 **Response — `201 Created`**
 
@@ -84,7 +85,7 @@ POST /v1/webhooks
 
 | Status | Condition                                        |
 | ------ | ------------------------------------------------ |
-| `400`  | Invalid URL or unknown event type                |
+| `400`  | Invalid URL, unknown event type or invalid filter |
 | `401`  | Missing or invalid JWT                           |
 
 ---
@@ -139,6 +140,7 @@ Update the URL, event subscriptions, or active status. All fields are optional �
 | `url`      | `string`   | No       | New HTTPS URL                                       |
 | `events`   | `string[]` | No       | Replacement set of event subscriptions               |
 | `isActive` | `boolean`  | No       | Enable or disable without deleting                  |
+| `filter`   | `string` or `null` | No | New [event filter](#event-filters); `null` removes it |
 
 **Response — `200 OK`**
 
@@ -276,6 +278,33 @@ Lists the deliveries for one of your endpoints, newest first, so you can find a 
 | `401`  | Missing or invalid JWT                        |
 | `403`  | Endpoint belongs to another merchant          |
 | `404`  | Endpoint not found                            |
+
+## Event Filters
+
+An endpoint can have a `filter`, so that it only receives events it cares about:
+
+```json
+{
+  "url": "https://merchant.example.com/webhooks",
+  "events": ["payment.completed", "refund.issued"],
+  "filter": "amount > 1000 AND currency = \"USD\""
+}
+```
+
+A filter is one or more comparisons (`field operator value`) joined with `AND` and `OR`. `AND` binds tighter than `OR`; use parentheses to group.
+
+| Field | Type | Operators |
+| --- | --- | --- |
+| `amount` | number | `=` `!=` `>` `>=` `<` `<=` |
+| `event`, `status`, `currency`, `reason`, `reference` | text, in single or double quotes | `=` `!=` |
+
+- Text comparisons are case-sensitive.
+- `amount` is the payment, refund, invoice or disputed amount, depending on the event. For refunds, `currency` is the payment's currency.
+- A comparison on a field the event does not have never matches, not even with `!=`.
+- Filters are checked when you save the endpoint. Unknown fields and syntax errors return `400` with the reason.
+- Limits: 500 characters, 20 comparisons, 10 levels of parentheses.
+
+Events that do not match are not sent. They appear in the delivery list with status `skipped`, and do not count in delivery stats. Replays (`POST /v1/webhooks/:id/replay`) apply the endpoint's current filter too, and replay progress reports the number `skipped`.
 
 ## Payload Envelope
 
@@ -560,6 +589,7 @@ A delivery is treated as failed if the endpoint returns a non-2xx status code, t
 | `success`     | Endpoint returned a 2xx response                               |
 | `failed`      | Most recent attempt failed; more retries may follow            |
 | `dead-letter` | All 6 attempts exhausted — delivery will not retry automatically |
+| `skipped`     | Not sent because the event did not match the endpoint's filter |
 
 ### Dead-Lettering
 

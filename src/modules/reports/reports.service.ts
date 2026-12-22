@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -17,7 +18,10 @@ import { UpdateReportSubscriptionDto } from './dto/update-report-subscription.dt
 import { Payment, PaymentStatus } from '../payments/payment.entity';
 import { Refund } from '../payments/refund.entity';
 import { EmailNotificationService } from '../notifications/email-notification.service';
-import { csvEscape } from '../payments/export/payments-exporter';
+import { sanitizeCsvCell } from '../exports/exports.service';
+import { ReportDestination } from './destinations/destination.types';
+import { encryptDestination } from './destinations/destination-crypto';
+import { ReportDeliveryService } from './report-delivery.service';
 
 export interface ReportSummary {
   periodStart: Date;
@@ -45,6 +49,7 @@ export class ReportsService {
     @InjectRepository(Refund)
     private readonly refundRepo: Repository<Refund>,
     private readonly emailNotificationService: EmailNotificationService,
+    private readonly deliveryService: ReportDeliveryService,
     appLogger: AppLogger,
   ) {
     this.logger = appLogger.child({ module: ReportsService.name });
@@ -59,7 +64,13 @@ export class ReportsService {
     const subscription = this.subscriptionRepo.create({
       merchantId,
       frequency: dto.frequency,
-      recipients: dto.recipients,
+      destination: dto.destination ?? ReportDestination.EMAIL,
+      reportType: dto.reportType ?? 'payments',
+      destinationConfigEncrypted: this.encryptConfig(
+        dto.destination ?? ReportDestination.EMAIL,
+        dto,
+      ),
+      recipients: dto.recipients ?? [],
       timezone: dto.timezone ?? 'UTC',
       includeCsv: dto.includeCsv ?? false,
       isActive: true,
@@ -88,7 +99,27 @@ export class ReportsService {
     dto: UpdateReportSubscriptionDto,
   ): Promise<ReportSubscription> {
     const sub = await this.findOne(id, merchantId);
-    Object.assign(sub, dto);
+    const { sftp, s3, ...changes } = dto;
+    const destination = dto.destination ?? sub.destination;
+    const encrypted = this.encryptConfig(destination, { sftp, s3 });
+    const destinationChanged = destination !== sub.destination;
+    if (encrypted === null && destinationChanged && destination !== ReportDestination.EMAIL) {
+      throw new BadRequestException(`${destination} settings are required`);
+    }
+    Object.assign(
+      sub,
+      Object.fromEntries(
+        Object.entries(changes).filter(([, value]) => value != null),
+      ),
+    );
+    if (destination === ReportDestination.EMAIL && sub.recipients.length === 0) {
+      throw new BadRequestException('Email reports need at least one recipient');
+    }
+    if (encrypted !== null || destinationChanged) {
+      sub.destinationConfigEncrypted = encrypted;
+      sub.lastDeliveryStatus = null;
+      sub.lastDeliveryError = null;
+    }
     return this.subscriptionRepo.save(sub);
   }
 
@@ -105,7 +136,10 @@ export class ReportsService {
     });
     if (!sub) return; // silently succeed
     sub.recipients = sub.recipients.filter((r) => r !== email);
-    if (sub.recipients.length === 0) {
+    if (
+      sub.recipients.length === 0 &&
+      sub.destination === ReportDestination.EMAIL
+    ) {
       sub.isActive = false;
     }
     await this.subscriptionRepo.save(sub);
@@ -194,7 +228,7 @@ export class ReportsService {
         p.refundedAmount,
         p.createdAt instanceof Date ? p.createdAt.toISOString() : p.createdAt,
       ]
-        .map(csvEscape)
+        .map(sanitizeCsvCell)
         .join(','),
     );
     return header + rows.join('\n');
@@ -211,40 +245,35 @@ export class ReportsService {
     timezone: string,
     now: Date = new Date(),
   ): { start: Date; end: Date } {
-    // We derive a "midnight today" in the merchant's timezone by formatting and
-    // re-parsing, avoiding a full tz library dependency.
-    const localMidnight = this.localMidnight(now, timezone);
-
+    const today = this.localDate(now, timezone);
+    const start = new Date(today);
     if (frequency === ReportFrequency.DAILY) {
-      const start = new Date(localMidnight);
       start.setUTCDate(start.getUTCDate() - 1);
-      return { start, end: localMidnight };
-    }
-
-    if (frequency === ReportFrequency.WEEKLY) {
-      const end = new Date(localMidnight);
-      const start = new Date(localMidnight);
+    } else if (frequency === ReportFrequency.WEEKLY) {
       start.setUTCDate(start.getUTCDate() - 7);
-      return { start, end };
+    } else {
+      start.setUTCMonth(start.getUTCMonth() - 1);
+      // The previous month can be shorter: 31 March maps to its last day, not 3 March.
+      if (start.getUTCDate() !== today.getUTCDate()) start.setUTCDate(0);
     }
-
-    // MONTHLY
-    const end = new Date(localMidnight);
-    const start = new Date(localMidnight);
-    start.setUTCMonth(start.getUTCMonth() - 1);
-    return { start, end };
+    return {
+      start: this.localMidnight(start, timezone),
+      end: this.localMidnight(today, timezone),
+    };
   }
 
   /**
    * Returns true if a subscription is due to be sent at `now`.
    * A subscription is due when:
    *  - it's active
-   *  - it has never been sent, or the last send was before the current period start
+   *  - it has never been sent, or the last report ended on or before the start
+   *    of the period that just completed
    */
   isDue(sub: ReportSubscription, now: Date = new Date()): boolean {
     if (!sub.isActive) return false;
     const { start } = this.getPeriodBounds(sub.frequency, sub.timezone, now);
-    return sub.lastSentAt === null || sub.lastSentAt < start;
+    if (sub.lastSentAt === null) return true;
+    return this.lastReportEnd(sub.lastSentAt, sub.timezone) <= start;
   }
 
   // ─── Cron ─────────────────────────────────────────────────────────────────
@@ -277,7 +306,34 @@ export class ReportsService {
   }
 
   async dispatchReport(sub: ReportSubscription, now: Date = new Date()): Promise<void> {
-    const { start, end } = this.getPeriodBounds(sub.frequency, sub.timezone, now);
+    const period = this.getPeriodBounds(sub.frequency, sub.timezone, now);
+    const { end } = period;
+    let { start } = period;
+    if (sub.lastSentAt) {
+      // Months differ in length and runs can be late. Close a gap shorter than one
+      // period so no day is left out of every report.
+      const previousEnd = this.lastReportEnd(sub.lastSentAt, sub.timezone);
+      const length = end.getTime() - start.getTime();
+      if (previousEnd < start && start.getTime() - previousEnd.getTime() < length) {
+        start = previousEnd;
+      }
+    }
+
+    if (sub.destination === ReportDestination.SFTP || sub.destination === ReportDestination.S3) {
+      // Before enqueueing, so it cannot overwrite the worker's result.
+      await this.subscriptionRepo.update(
+        { id: sub.id },
+        { lastDeliveryStatus: 'pending', lastDeliveryError: null },
+      );
+      await this.deliveryService.enqueue(sub, start, end);
+      await this.subscriptionRepo.update({ id: sub.id }, { lastSentAt: now });
+      this.logger.info(
+        { subscriptionId: sub.id, destination: sub.destination },
+        'Report queued for upload',
+      );
+      return;
+    }
+
     const summary = await this.buildSummary(sub.merchantId, sub.frequency, start, end);
 
     let csvAttachment: string | undefined;
@@ -311,28 +367,78 @@ export class ReportsService {
 
   // ─── Private helpers ──────────────────────────────────────────────────────
 
-  /**
-   * Returns a UTC Date representing 00:00:00 of `date` in `timezone`.
-   * Uses Intl.DateTimeFormat for IANA timezone support without extra deps.
-   */
-  private localMidnight(date: Date, timezone: string): Date {
-    try {
-      const formatter = new Intl.DateTimeFormat('en-CA', {
-        timeZone: timezone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
+  private encryptConfig(
+    destination: ReportDestination,
+    { sftp, s3 }: Pick<CreateReportSubscriptionDto, 'sftp' | 's3'>,
+  ): string | null {
+    if (
+      (sftp && destination !== ReportDestination.SFTP) ||
+      (s3 && destination !== ReportDestination.S3)
+    ) {
+      throw new BadRequestException(
+        `Settings do not match the ${destination} destination`,
+      );
+    }
+    if (sftp) {
+      return encryptDestination({
+        ...sftp,
+        port: sftp.port ?? 22,
+        directory: sftp.directory || '.',
       });
-      const parts = formatter.formatToParts(date);
-      const y = parts.find((p) => p.type === 'year')!.value;
-      const m = parts.find((p) => p.type === 'month')!.value;
-      const d = parts.find((p) => p.type === 'day')!.value;
-      return new Date(`${y}-${m}-${d}T00:00:00.000Z`);
+    }
+    if (s3) return encryptDestination({ ...s3, prefix: s3.prefix ?? '' });
+    return null;
+  }
+
+  private lastReportEnd(lastSentAt: Date, timezone: string): Date {
+    return this.localMidnight(this.localDate(lastSentAt, timezone), timezone);
+  }
+
+  /** The calendar date of `instant` in `timezone`, as a UTC midnight. */
+  private localDate(instant: Date, timezone: string): Date {
+    const local = new Date(
+      instant.getTime() + this.zoneOffsetMs(instant, timezone),
+    );
+    local.setUTCHours(0, 0, 0, 0);
+    return local;
+  }
+
+  /** The instant at which calendar date `date` begins in `timezone`. */
+  private localMidnight(date: Date, timezone: string): Date {
+    // The second pass corrects for a DST change between the guess and midnight.
+    const guess = new Date(
+      date.getTime() - this.zoneOffsetMs(date, timezone),
+    );
+    return new Date(date.getTime() - this.zoneOffsetMs(guess, timezone));
+  }
+
+  private zoneOffsetMs(instant: Date, timezone: string): number {
+    try {
+      const parts = Object.fromEntries(
+        new Intl.DateTimeFormat('en-US', {
+          timeZone: timezone,
+          hourCycle: 'h23',
+          year: 'numeric',
+          month: 'numeric',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: 'numeric',
+          second: 'numeric',
+        })
+          .formatToParts(instant)
+          .map(({ type, value }) => [type, Number(value)]),
+      );
+      const wallClock = Date.UTC(
+        parts.year,
+        parts.month - 1,
+        parts.day,
+        parts.hour,
+        parts.minute,
+        parts.second,
+      );
+      return wallClock - Math.floor(instant.getTime() / 1000) * 1000;
     } catch {
-      // Fallback to UTC midnight if timezone is invalid
-      const d = new Date(date);
-      d.setUTCHours(0, 0, 0, 0);
-      return d;
+      return 0; // Invalid timezones fall back to UTC.
     }
   }
 }

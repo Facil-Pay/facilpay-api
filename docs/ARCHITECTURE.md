@@ -107,11 +107,13 @@ flowchart TD
 | `api-keys` | API key creation, rotation, usage, inactivity sweeps. |
 | `audit-logs` | Audit trail for user and admin actions. |
 | `auth` | Login, JWT, OAuth, SAML, WebAuthn, 2FA, password reset. |
+| `batch` | `POST /v1/batch`: runs several API requests in one call. |
 | `checkout-sessions` | Hosted checkout sessions and expiry. |
 | `cors` | CORS configuration. |
 | `coupons` | Discount codes and promotions. |
 | `customers` | Customer records and payment history. |
 | `database` | TypeORM data source and migrations. |
+| `deprecations` | Deprecation headers, usage records and merchant notices. |
 | `email` | Email module (legacy entry point). |
 | `events` | Event types, destinations, and rest hooks. |
 | `exports` | Asynchronous data exports. |
@@ -129,7 +131,7 @@ flowchart TD
 | `payouts` | Payout creation and processing. |
 | `products` | Products and pricing. |
 | `rates` | Currency rates and conversion. |
-| `reports` | Scheduled reports. |
+| `reports` | Scheduled reports by email, SFTP or S3. |
 | `request-logs` | HTTP request logging and retention. |
 | `sessions` | User sessions and revocation. |
 | `settlements` | Settlement batches and reserve release. |
@@ -184,6 +186,7 @@ After middleware, guards decide whether the request may proceed.
 ### 4. Interceptors (before handler)
 
 - Global: `ETagInterceptor` (registered via `APP_INTERCEPTOR`). It only acts on `GET` handlers decorated with `@UseETag()`.
+- Global: `DeprecationInterceptor`. It only acts on handlers decorated with `@Deprecated()`.
 - Route-level: `IdempotencyInterceptor` on payment creation (`POST /v1/payments`). It checks or claims the `Idempotency-Key` header.
 - File upload handlers use `FileInterceptor`.
 
@@ -216,6 +219,7 @@ If an error is thrown, the registered filters handle it:
 | `webhooks` | `WebhooksModule` (and `HealthModule` for health checks) | `WebhooksProcessor` | Delivers webhook events to merchant endpoints, signs payloads, retries failed deliveries, dead-letters after the final attempt, and supports AWS destinations. |
 | `emails` | `NotificationsModule` | `EmailProcessor` | Sends transactional emails through SMTP. |
 | `payouts` | `PayoutsModule` | `PayoutsProcessor` | Processes individual payouts. |
+| `report-deliveries` | `ReportsModule` | `ReportDeliveryProcessor` | Uploads scheduled reports to SFTP or S3, retries, and alerts the merchant after the final failure. |
 | `exports` | Created by `ExportsService` | Payments exporter | Streams merchant-scoped rows in batches and writes export files. |
 
 ### Cron schedulers
@@ -239,6 +243,7 @@ If an error is thrown, the registered filters handle it:
 | `anchors` | Every minute | `pollWithdrawals` | Polls SEP-24 withdrawals. |
 | `rates` | Every minute | `refreshTrackedRates` | Refreshes tracked currency rates. |
 | `reports` | Every hour | `dispatchDueReports` | Dispatches scheduled reports. |
+| `deprecations` | Daily 09:00 | `sendNotices` | Emails merchants that use deprecated endpoints, at most weekly each. |
 | `idempotency` | Every hour | `cleanupExpired` | Removes expired idempotency keys. |
 | `ledger` | Daily 03:00 | `scheduledConsistencyCheck` | Ledger consistency check. |
 | `request-logs` | Daily 02:00 | `prune` | Prunes old request logs. |

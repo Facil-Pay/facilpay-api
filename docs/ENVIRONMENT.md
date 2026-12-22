@@ -158,6 +158,15 @@ encryption key requires re-encrypting existing secrets or issuing replacement
 keys. OAuth uses the existing database and merchant-session authentication;
 it introduces no separate signing or encryption environment variables.
 
+## Report destinations
+
+| Variable | Description | Default | Required | Example |
+| --- | --- | --- | --- | --- |
+| `REPORT_DESTINATION_ENCRYPTION_KEY` | Stable, high-entropy secret that encrypts SFTP and S3 credentials with AES-256-GCM | *(none)* | When using SFTP or S3 report destinations | secret-manager supplied random value |
+| `REPORT_SFTP_ALLOW_PRIVATE_HOSTS` | `true` allows SFTP hosts on private addresses. For local development only: in production it lets merchants reach your internal network | `false` | No | `true` |
+
+Keep the same encryption key on every replica and across deployments. After it changes, stored credentials cannot be read and merchants must enter them again.
+
 ## Webhook signing
 
 | Variable | Description | Default | Required | Example |

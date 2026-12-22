@@ -434,6 +434,7 @@ Download URLs are signed with HMAC-SHA256 to prevent tampering. The signature bi
 ## See Also
 
 - [Environment](ENVIRONMENT.md) — Configuration reference
+- [Report destinations](REPORT_DESTINATIONS.md) — Scheduled CSV delivery to SFTP or S3
 - [Payments](../README.md#payments) — Synchronous payment export endpoint
 
 ## Invoice purchase orders and custom fields

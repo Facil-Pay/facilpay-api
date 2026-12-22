@@ -12,7 +12,7 @@ import { encryptedHeadersTransformer } from '../header-security';
 import {
   DEFAULT_SIGNATURE_SCHEME,
   WEBHOOK_SIGNATURE_SCHEMES,
-  WebhookSignatureScheme,
+  type WebhookSignatureScheme,
 } from '../webhook-signing';
 
 export const WEBHOOK_EVENT_TYPES = [
@@ -94,6 +94,14 @@ export class WebhookEndpoint {
   @ApiProperty({ example: ['payment.created', 'payment.completed'], type: [String] })
   events: WebhookEventType[];
 
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  @ApiPropertyOptional({
+    description: 'Only matching events are delivered; others are logged as skipped',
+    example: 'amount > 1000 AND currency = "USD"',
+    nullable: true,
+  })
+  filter: string | null;
+
   @Column({ default: true })
   @ApiProperty({ example: true })
   isActive: boolean;
@@ -132,7 +140,7 @@ export class WebhookEndpoint {
   @Column({ type: 'timestamp', nullable: true })
   lastFailureAt: Date | null;
 
-  @Column({ length: 64, nullable: true })
+  @Column({ type: 'varchar', length: 64, nullable: true })
   disabledReason: string | null;
 
   @Column({ length: 20, default: CURRENT_API_VERSION })

@@ -45,6 +45,8 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { UnmatchedTransactionsModule } from './modules/unmatched-transactions/unmatched-transactions.module';
 import { AnchorsModule } from './modules/anchors/anchors.module';
 import { ExportsModule } from './modules/exports/exports.module';
+import { BatchModule } from './modules/batch/batch.module';
+import { DeprecationsModule } from './modules/deprecations/deprecations.module';
 
 import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
 
@@ -95,6 +97,8 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     UnmatchedTransactionsModule,
     AnchorsModule,
     ExportsModule,
+    BatchModule,
+    DeprecationsModule,
   ],
   controllers: [AppController],
   providers: [
