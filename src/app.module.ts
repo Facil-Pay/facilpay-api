@@ -1,5 +1,6 @@
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module';
+import { CronModule } from './modules/cron/cron.module';
 import { HttpMetricsMiddleware } from './modules/metrics/http-metrics.middleware';
 import { RequestLogsModule } from './modules/request-logs/request-logs.module';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -66,6 +67,7 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     LoggerModule,
     CorsModule,
     MetricsModule,
+    CronModule,
     MaintenanceModule,
     DatabaseModule,
     HealthModule,
