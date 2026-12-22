@@ -92,13 +92,17 @@ function parseFields(raw: unknown): string[] {
     throw new BadRequestException('fields must be a comma-separated list');
   }
   const paths = [
-    ...new Set(values.flatMap((value) => value.split(',')).map((path) => path.trim())),
+    ...new Set(
+      values.flatMap((value) => value.split(',')).map((path) => path.trim()),
+    ),
   ].filter(Boolean);
   if (paths.length === 0) {
     throw new BadRequestException('fields must name at least one field');
   }
   if (paths.length > MAX_FIELDS) {
-    throw new BadRequestException(`fields accepts at most ${MAX_FIELDS} entries`);
+    throw new BadRequestException(
+      `fields accepts at most ${MAX_FIELDS} entries`,
+    );
   }
   for (const path of paths) {
     const segments = path.split('.');
@@ -107,7 +111,9 @@ function parseFields(raw: unknown): string[] {
       segments.length > MAX_FIELD_DEPTH ||
       segments.some((segment) => segment === '')
     ) {
-      throw new BadRequestException(`Invalid field path: ${path.slice(0, MAX_FIELD_LENGTH)}`);
+      throw new BadRequestException(
+        `Invalid field path: ${path.slice(0, MAX_FIELD_LENGTH)}`,
+      );
     }
   }
   return paths;
@@ -120,7 +126,8 @@ function assertAllowed(paths: string[], allowed: string[]): void {
     // `metadata.*` accepts any path below metadata.
     const segments = path.split('.');
     return segments.some(
-      (_, index) => index > 0 && names.has(`${segments.slice(0, index).join('.')}.*`),
+      (_, index) =>
+        index > 0 && names.has(`${segments.slice(0, index).join('.')}.*`),
     );
   };
   rejectUnknown(
@@ -132,7 +139,8 @@ function assertAllowed(paths: string[], allowed: string[]): void {
 /** Checks paths against the keys visible in the response itself. */
 function assertPresent(paths: string[], resource: unknown): void {
   const unknown = paths.filter((path) => !mayExist(resource, path.split('.')));
-  if (unknown.length > 0) rejectUnknown(unknown, [...collectPaths(resource)].sort());
+  if (unknown.length > 0)
+    rejectUnknown(unknown, [...collectPaths(resource)].sort());
 }
 
 function rejectUnknown(unknown: string[], allowed: string[]): void {
@@ -148,7 +156,8 @@ function rejectUnknown(unknown: string[], allowed: string[]): void {
 
 /** True unless the value proves the path wrong; null and empty lists cannot. */
 function mayExist(value: unknown, segments: string[]): boolean {
-  if (segments.length === 0 || value === null || value === undefined) return true;
+  if (segments.length === 0 || value === null || value === undefined)
+    return true;
   if (Array.isArray(value)) {
     return value.length === 0 || value.some((item) => mayExist(item, segments));
   }
@@ -157,7 +166,12 @@ function mayExist(value: unknown, segments: string[]): boolean {
   return Object.hasOwn(value, head) && mayExist(value[head], rest);
 }
 
-function collectPaths(value: unknown, prefix = '', depth = 1, found = new Set<string>()) {
+function collectPaths(
+  value: unknown,
+  prefix = '',
+  depth = 1,
+  found = new Set<string>(),
+) {
   if (Array.isArray(value)) {
     for (const item of value) collectPaths(item, prefix, depth, found);
   } else if (isObject(value) && depth <= MAX_FIELD_DEPTH) {
@@ -187,7 +201,8 @@ function buildSelection(paths: string[]): Selection {
 
 function project(value: unknown, selection: Selection): unknown {
   if (selection.size === 0) return value;
-  if (Array.isArray(value)) return value.map((item) => project(item, selection));
+  if (Array.isArray(value))
+    return value.map((item) => project(item, selection));
   if (!isObject(value)) return value;
   // Keep the order of the original body.
   return Object.fromEntries(

@@ -49,7 +49,9 @@ export class PayoutLedgerEntryDto {
   @ApiProperty({ description: 'Ledger entry ID' })
   id: string;
 
-  @ApiProperty({ description: 'Groups the balanced ledger lines of this movement' })
+  @ApiProperty({
+    description: 'Groups the balanced ledger lines of this movement',
+  })
   transactionId: string;
 
   @ApiProperty({ example: '125.5000000' })
@@ -90,11 +92,14 @@ export class PayoutReconciliationRowDto {
   @ApiProperty({
     type: String,
     nullable: true,
-    description: 'Total the transaction sent to the payout destination in the payout currency',
+    description:
+      'Total the transaction sent to the payout destination in the payout currency',
   })
   onChainAmount: string | null;
 
-  @ApiProperty({ description: 'True when the payout, ledger and chain all agree' })
+  @ApiProperty({
+    description: 'True when the payout, ledger and chain all agree',
+  })
   reconciled: boolean;
 
   @ApiProperty({ enum: PayoutMismatchType, isArray: true })

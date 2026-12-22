@@ -21,7 +21,12 @@ import { Invoice, InvoiceStatus } from '../invoices/invoice.entity';
 import { Payment, PaymentStatus } from '../payments/payment.entity';
 import { Refund } from '../payments/refund.entity';
 import { Payout, PayoutStatus } from '../payouts/entities/payout.entity';
-import type { GraphqlDataService, GraphqlLoaders, Page, PageArgs } from './graphql-data.service';
+import type {
+  GraphqlDataService,
+  GraphqlLoaders,
+  Page,
+  PageArgs,
+} from './graphql-data.service';
 import type { MaxItems } from './query-limits';
 
 export interface GraphqlContext {
@@ -46,7 +51,8 @@ const ASSUMED_LINE_ITEMS = 10;
 const DateTime = new GraphQLScalarType<string | null, string>({
   name: 'DateTime',
   description: 'ISO 8601 timestamp in UTC.',
-  serialize: (value) => (value instanceof Date ? value : new Date(value as string)).toISOString(),
+  serialize: (value) =>
+    (value instanceof Date ? value : new Date(value as string)).toISOString(),
 });
 
 const Json = new GraphQLScalarType({
@@ -62,15 +68,20 @@ const Decimal = new GraphQLScalarType<string, string>({
   serialize: (value) => String(value),
 });
 
-const required = (type: GraphQLOutputType) => new GraphQLNonNull(type as never) as GraphQLOutputType;
+const required = (type: GraphQLOutputType) =>
+  new GraphQLNonNull(type as never) as GraphQLOutputType;
 const listOf = (type: GraphQLObjectType) =>
   new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(type)));
-const stringList = new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(GraphQLString)));
+const stringList = new GraphQLNonNull(
+  new GraphQLList(new GraphQLNonNull(GraphQLString)),
+);
 
 const statusEnum = (name: string, values: Record<string, string>) =>
   new GraphQLEnumType({
     name,
-    values: Object.fromEntries(Object.values(values).map((value) => [value, { value }])),
+    values: Object.fromEntries(
+      Object.values(values).map((value) => [value, { value }]),
+    ),
   });
 
 function requireScope(context: GraphqlContext, resource: Resource): void {
@@ -105,13 +116,22 @@ function scoped(resource: Resource, field: Field): Field {
 function children(
   resource: Resource,
   type: GraphQLObjectType,
-  load: (parentId: string, limit: number, loaders: GraphqlLoaders) => Promise<unknown[]>,
+  load: (
+    parentId: string,
+    limit: number,
+    loaders: GraphqlLoaders,
+  ) => Promise<unknown[]>,
 ): Field {
   const maxItems: MaxItems = (args) => args.limit as number;
   return scoped(resource, {
     type: listOf(type),
     description: `Newest first, at most ${MAX_CHILD_LIMIT}.`,
-    args: { limit: { type: new GraphQLNonNull(GraphQLInt), defaultValue: DEFAULT_CHILD_LIMIT } },
+    args: {
+      limit: {
+        type: new GraphQLNonNull(GraphQLInt),
+        defaultValue: DEFAULT_CHILD_LIMIT,
+      },
+    },
     extensions: { maxItems },
     resolve: (parent: { id: string }, args, context) => {
       const limit = args.limit as number;
@@ -140,7 +160,8 @@ function single(
   return scoped(resource, {
     type,
     args: { id: { type: new GraphQLNonNull(GraphQLID) } },
-    resolve: (_source, args, context) => load(args.id as string, context.loaders),
+    resolve: (_source, args, context) =>
+      load(args.id as string, context.loaders),
   });
 }
 
@@ -169,18 +190,25 @@ function page(
     ),
     args: {
       page: { type: new GraphQLNonNull(GraphQLInt), defaultValue: 1 },
-      limit: { type: new GraphQLNonNull(GraphQLInt), defaultValue: DEFAULT_PAGE_LIMIT },
+      limit: {
+        type: new GraphQLNonNull(GraphQLInt),
+        defaultValue: DEFAULT_PAGE_LIMIT,
+      },
       ...filters,
     },
     extensions: { maxItems },
     resolve: (_source, args, context) => {
-      const { page: number, limit, ...rest } = args as { page: number; limit: number };
+      const {
+        page: number,
+        limit,
+        ...rest
+      } = args as { page: number; limit: number };
       assertRange('page', number, 1_000_000);
       assertRange('limit', limit, MAX_PAGE_LIMIT);
       // An explicit null means "no filter".
       const given = Object.fromEntries(
-        Object.entries(rest as Record<string, string | null>).flatMap(([name, value]) =>
-          value === null ? [] : [[name, value]],
+        Object.entries(rest as Record<string, string | null>).flatMap(
+          ([name, value]) => (value === null ? [] : [[name, value]]),
         ),
       );
       return load(given, { page: number, limit }, context);
@@ -190,7 +218,10 @@ function page(
 
 /** Read-only schema: there is no mutation or subscription type. */
 export function createGraphqlSchema(): GraphQLSchema {
-  const PaymentType: GraphQLObjectType = new GraphQLObjectType<Payment, GraphqlContext>({
+  const PaymentType: GraphQLObjectType = new GraphQLObjectType<
+    Payment,
+    GraphqlContext
+  >({
     name: 'Payment',
     fields: (): Fields => ({
       id: { type: required(GraphQLID) },
@@ -214,11 +245,17 @@ export function createGraphqlSchema(): GraphQLSchema {
       expiresAt: { type: DateTime },
       createdAt: { type: required(DateTime) },
       updatedAt: { type: required(DateTime) },
-      customer: reference('customers', CustomerType, (payment: Payment, loaders) =>
-        payment.customerId ? loaders.customer.load(payment.customerId) : null,
+      customer: reference(
+        'customers',
+        CustomerType,
+        (payment: Payment, loaders) =>
+          payment.customerId ? loaders.customer.load(payment.customerId) : null,
       ),
-      invoice: reference('invoices', InvoiceType, (payment: Payment, loaders) =>
-        payment.invoiceId ? loaders.invoice.load(payment.invoiceId) : null,
+      invoice: reference(
+        'invoices',
+        InvoiceType,
+        (payment: Payment, loaders) =>
+          payment.invoiceId ? loaders.invoice.load(payment.invoiceId) : null,
       ),
       refunds: children('refunds', RefundType, (parentId, limit, loaders) =>
         loaders.paymentRefunds.load({ parentId, limit }),
@@ -226,7 +263,10 @@ export function createGraphqlSchema(): GraphQLSchema {
     }),
   });
 
-  const CustomerType: GraphQLObjectType = new GraphQLObjectType<Customer, GraphqlContext>({
+  const CustomerType: GraphQLObjectType = new GraphQLObjectType<
+    Customer,
+    GraphqlContext
+  >({
     name: 'Customer',
     fields: (): Fields => ({
       id: { type: required(GraphQLID) },
@@ -246,7 +286,10 @@ export function createGraphqlSchema(): GraphQLSchema {
     }),
   });
 
-  const RefundType: GraphQLObjectType = new GraphQLObjectType<Refund, GraphqlContext>({
+  const RefundType: GraphQLObjectType = new GraphQLObjectType<
+    Refund,
+    GraphqlContext
+  >({
     name: 'Refund',
     fields: (): Fields => ({
       id: { type: required(GraphQLID) },
@@ -263,7 +306,10 @@ export function createGraphqlSchema(): GraphQLSchema {
     }),
   });
 
-  const LineItemType: GraphQLObjectType = new GraphQLObjectType<InvoiceLineItem, GraphqlContext>({
+  const LineItemType: GraphQLObjectType = new GraphQLObjectType<
+    InvoiceLineItem,
+    GraphqlContext
+  >({
     name: 'InvoiceLineItem',
     fields: {
       id: { type: required(GraphQLID) },
@@ -277,7 +323,10 @@ export function createGraphqlSchema(): GraphQLSchema {
   });
 
   // publicToken is left out: it grants access to the hosted invoice page.
-  const InvoiceType: GraphQLObjectType = new GraphQLObjectType<Invoice, GraphqlContext>({
+  const InvoiceType: GraphQLObjectType = new GraphQLObjectType<
+    Invoice,
+    GraphqlContext
+  >({
     name: 'Invoice',
     fields: (): Fields => ({
       id: { type: required(GraphQLID) },
@@ -301,15 +350,22 @@ export function createGraphqlSchema(): GraphQLSchema {
       lineItems: {
         type: listOf(LineItemType),
         extensions: { maxItems: (() => ASSUMED_LINE_ITEMS) satisfies MaxItems },
-        resolve: (invoice: Invoice, _args, context) => context.loaders.lineItems.load(invoice.id),
+        resolve: (invoice: Invoice, _args, context) =>
+          context.loaders.lineItems.load(invoice.id),
       },
-      payment: reference('payments', PaymentType, (invoice: Invoice, loaders) =>
-        invoice.paymentId ? loaders.payment.load(invoice.paymentId) : null,
+      payment: reference(
+        'payments',
+        PaymentType,
+        (invoice: Invoice, loaders) =>
+          invoice.paymentId ? loaders.payment.load(invoice.paymentId) : null,
       ),
     }),
   });
 
-  const PayoutType: GraphQLObjectType = new GraphQLObjectType<Payout, GraphqlContext>({
+  const PayoutType: GraphQLObjectType = new GraphQLObjectType<
+    Payout,
+    GraphqlContext
+  >({
     name: 'Payout',
     fields: {
       id: { type: required(GraphQLID) },
@@ -333,7 +389,9 @@ export function createGraphqlSchema(): GraphQLSchema {
   const query = new GraphQLObjectType<unknown, GraphqlContext>({
     name: 'Query',
     fields: {
-      payment: single('payments', PaymentType, (id, loaders) => loaders.payment.load(id)),
+      payment: single('payments', PaymentType, (id, loaders) =>
+        loaders.payment.load(id),
+      ),
       payments: page(
         'payments',
         PaymentType,
@@ -349,23 +407,34 @@ export function createGraphqlSchema(): GraphQLSchema {
             args,
           ),
       ),
-      customer: single('customers', CustomerType, (id, loaders) => loaders.customer.load(id)),
+      customer: single('customers', CustomerType, (id, loaders) =>
+        loaders.customer.load(id),
+      ),
       customers: page(
         'customers',
         CustomerType,
-        { email: { type: GraphQLString, description: 'Exact match, ignoring case.' } },
+        {
+          email: {
+            type: GraphQLString,
+            description: 'Exact match, ignoring case.',
+          },
+        },
         (filters, args, { data, merchantId }) =>
           data.findPage(
             Customer,
             {
               merchantId,
               // Emails are stored in lower case.
-              ...(filters.email ? { email: filters.email.trim().toLowerCase() } : {}),
+              ...(filters.email
+                ? { email: filters.email.trim().toLowerCase() }
+                : {}),
             },
             args,
           ),
       ),
-      invoice: single('invoices', InvoiceType, (id, loaders) => loaders.invoice.load(id)),
+      invoice: single('invoices', InvoiceType, (id, loaders) =>
+        loaders.invoice.load(id),
+      ),
       invoices: page(
         'invoices',
         InvoiceType,
@@ -378,7 +447,9 @@ export function createGraphqlSchema(): GraphQLSchema {
             Invoice,
             {
               merchantId,
-              ...(filters.status ? { status: filters.status as InvoiceStatus } : {}),
+              ...(filters.status
+                ? { status: filters.status as InvoiceStatus }
+                : {}),
               ...(filters.customerEmail
                 ? { customerEmail: filters.customerEmail.trim().toLowerCase() }
                 : {}),
@@ -386,7 +457,9 @@ export function createGraphqlSchema(): GraphQLSchema {
             args,
           ),
       ),
-      refund: single('refunds', RefundType, (id, loaders) => loaders.refund.load(id)),
+      refund: single('refunds', RefundType, (id, loaders) =>
+        loaders.refund.load(id),
+      ),
       refunds: page(
         'refunds',
         RefundType,
@@ -400,7 +473,9 @@ export function createGraphqlSchema(): GraphQLSchema {
           return data.findRefundPage(merchantId, filters, args);
         },
       ),
-      payout: single('payouts', PayoutType, (id, loaders) => loaders.payout.load(id)),
+      payout: single('payouts', PayoutType, (id, loaders) =>
+        loaders.payout.load(id),
+      ),
       payouts: page(
         'payouts',
         PayoutType,
@@ -409,7 +484,11 @@ export function createGraphqlSchema(): GraphQLSchema {
           currency: { type: GraphQLString },
         },
         (filters, args, { data, merchantId }) =>
-          data.findPage(Payout, { ...(filters as FindOptionsWhere<Payout>), merchantId }, args),
+          data.findPage(
+            Payout,
+            { ...(filters as FindOptionsWhere<Payout>), merchantId },
+            args,
+          ),
       ),
     },
   });

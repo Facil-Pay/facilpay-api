@@ -17,6 +17,7 @@ Exports are ideal for datasets that are too large to generate synchronously (tho
 | `invoices` | Export invoice records | ✅ Implemented |
 | `refunds` | Export refunds | ✅ Implemented |
 | `ledger` | Merchant balance ledger entries; columns are listed in [Ledger](LEDGER.md#csv-export) | ✅ Implemented |
+| `payout_reconciliation` | Payouts checked against the ledger and Stellar; see [Payout reconciliation](payouts-and-balance-history.md#payout-reconciliation) | ✅ Implemented |
 | `quickbooks_iif` | QuickBooks journal entries in IIF format | ✅ Implemented |
 | `quickbooks_csv` | QuickBooks journal entries in CSV format | ✅ Implemented |
 | `xero_csv` | Xero manual journal entries in CSV format | ✅ Implemented |

@@ -55,7 +55,9 @@ export class AddPayoutLedgerAndReconciliation1795600000001 implements MigrationI
     await queryRunner.query(
       'ALTER TABLE "ledger_entries" DISABLE TRIGGER "TR_ledger_entries_append_only"',
     );
-    await queryRunner.query(`DELETE FROM "ledger_entries" WHERE "referenceType" = 'PAYOUT'`);
+    await queryRunner.query(
+      `DELETE FROM "ledger_entries" WHERE "referenceType" = 'PAYOUT'`,
+    );
     await queryRunner.query(
       'ALTER TABLE "ledger_entries" ENABLE TRIGGER "TR_ledger_entries_append_only"',
     );

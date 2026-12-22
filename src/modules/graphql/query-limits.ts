@@ -47,18 +47,24 @@ export function measureQuery(
     const known = fragmentCosts.get(name);
     if (known) return known;
     const fragment = fragments.get(name)!;
-    const type = schema.getType(fragment.typeCondition.name.value) as GraphQLObjectType;
+    const type = schema.getType(
+      fragment.typeCondition.name.value,
+    ) as GraphQLObjectType;
     const cost = measureSelection(fragment.selectionSet, type);
     fragmentCosts.set(name, cost);
     return cost;
   };
 
-  const measureField = (node: FieldNode, parent: GraphQLObjectType): QueryCost => {
+  const measureField = (
+    node: FieldNode,
+    parent: GraphQLObjectType,
+  ): QueryCost => {
     const field = parent.getFields()[node.name.value];
     // Introspection fields are controlled by their own validation rules.
     if (!field) return { depth: 0, complexity: 0 };
     const type = getNamedType(field.type);
-    if (!node.selectionSet || !isObjectType(type)) return { depth: 1, complexity: 1 };
+    if (!node.selectionSet || !isObjectType(type))
+      return { depth: 1, complexity: 1 };
     const children = measureSelection(node.selectionSet, type);
     const maxItems = field.extensions.maxItems as MaxItems | undefined;
     const items = maxItems?.(getArgumentValues(field, node, variables)) ?? 1;
@@ -68,7 +74,10 @@ export function measureQuery(
     };
   };
 
-  const measureSelection = (set: SelectionSetNode, parent: GraphQLObjectType): QueryCost => {
+  const measureSelection = (
+    set: SelectionSetNode,
+    parent: GraphQLObjectType,
+  ): QueryCost => {
     const total: QueryCost = { depth: 0, complexity: 0 };
     for (const selection of set.selections) {
       const cost =
@@ -88,9 +97,12 @@ export function measureQuery(
 
 export function assertWithinLimits(cost: QueryCost, limits: QueryCost): void {
   if (cost.depth > limits.depth) {
-    throw new GraphQLError(`Query depth ${cost.depth} exceeds the limit of ${limits.depth}`, {
-      extensions: { code: 'QUERY_TOO_DEEP' },
-    });
+    throw new GraphQLError(
+      `Query depth ${cost.depth} exceeds the limit of ${limits.depth}`,
+      {
+        extensions: { code: 'QUERY_TOO_DEEP' },
+      },
+    );
   }
   if (cost.complexity > limits.complexity) {
     throw new GraphQLError(

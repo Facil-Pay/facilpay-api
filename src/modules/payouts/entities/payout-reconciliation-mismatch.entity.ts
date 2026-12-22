@@ -1,4 +1,10 @@
-import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
 
 export enum PayoutMismatchType {
   /** The payout has no transaction hash, or Horizon does not know the hash. */
@@ -17,7 +23,11 @@ export enum PayoutMismatchType {
  * rather than on every report. A row is removed when the problem goes away.
  */
 @Entity('payout_reconciliation_mismatches')
-@Index('UQ_payout_reconciliation_mismatches_payout_type', ['payoutId', 'type'], { unique: true })
+@Index(
+  'UQ_payout_reconciliation_mismatches_payout_type',
+  ['payoutId', 'type'],
+  { unique: true },
+)
 export class PayoutReconciliationMismatch {
   @PrimaryGeneratedColumn('uuid')
   id: string;

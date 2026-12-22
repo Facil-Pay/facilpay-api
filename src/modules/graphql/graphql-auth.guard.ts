@@ -1,4 +1,9 @@
-import { CanActivate, ExecutionContext, Injectable, Optional } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  Injectable,
+  Optional,
+} from '@nestjs/common';
 import type { Request } from 'express';
 import { ApiKeyAuthGuard } from '../api-keys/api-key-auth.guard';
 import type { ApiKey } from '../api-keys/api-key.entity';
@@ -30,7 +35,9 @@ export class GraphqlAuthGuard implements CanActivate {
     const authorization = request.headers.authorization ?? '';
 
     if (authorization.startsWith('Bearer fp_oauth_access_') && this.oauth) {
-      const user = await this.oauth.validateAccessToken(authorization.slice('Bearer '.length));
+      const user = await this.oauth.validateAccessToken(
+        authorization.slice('Bearer '.length),
+      );
       request.user = user as unknown as GraphqlRequest['user'];
       request.graphqlScopes = user.scopes;
       return true;

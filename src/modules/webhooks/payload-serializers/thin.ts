@@ -17,22 +17,38 @@ export interface ThinPayload {
 }
 
 /** Event prefix → object type and the snapshot field holding its id. */
-const EVENT_OBJECTS: Array<{ prefix: string; type: string; idField: string }> = [
-  { prefix: 'payment.', type: 'payment', idField: 'paymentId' },
-  { prefix: 'refund.', type: 'refund', idField: 'refundId' },
-  { prefix: 'dispute.', type: 'dispute', idField: 'disputeId' },
-  { prefix: 'transaction.', type: 'multisig_transaction', idField: 'transactionId' },
-  { prefix: 'settlement.', type: 'settlement', idField: 'settlementId' },
-  { prefix: 'recurring.', type: 'recurring_payment', idField: 'planId' },
-  { prefix: 'payout.', type: 'payout', idField: 'payoutId' },
-  { prefix: 'invoice.', type: 'invoice', idField: 'invoiceId' },
-  { prefix: 'customer.', type: 'customer', idField: 'customerId' },
-  { prefix: 'checkout.session.', type: 'checkout_session', idField: 'sessionId' },
-  { prefix: 'anchor.withdrawal.', type: 'anchor_withdrawal', idField: 'withdrawalId' },
-  { prefix: 'test', type: 'webhook_endpoint', idField: 'endpointId' },
-];
+const EVENT_OBJECTS: Array<{ prefix: string; type: string; idField: string }> =
+  [
+    { prefix: 'payment.', type: 'payment', idField: 'paymentId' },
+    { prefix: 'refund.', type: 'refund', idField: 'refundId' },
+    { prefix: 'dispute.', type: 'dispute', idField: 'disputeId' },
+    {
+      prefix: 'transaction.',
+      type: 'multisig_transaction',
+      idField: 'transactionId',
+    },
+    { prefix: 'settlement.', type: 'settlement', idField: 'settlementId' },
+    { prefix: 'recurring.', type: 'recurring_payment', idField: 'planId' },
+    { prefix: 'payout.', type: 'payout', idField: 'payoutId' },
+    { prefix: 'invoice.', type: 'invoice', idField: 'invoiceId' },
+    { prefix: 'customer.', type: 'customer', idField: 'customerId' },
+    {
+      prefix: 'checkout.session.',
+      type: 'checkout_session',
+      idField: 'sessionId',
+    },
+    {
+      prefix: 'anchor.withdrawal.',
+      type: 'anchor_withdrawal',
+      idField: 'withdrawalId',
+    },
+    { prefix: 'test', type: 'webhook_endpoint', idField: 'endpointId' },
+  ];
 
-export function resolveObjectReference(event: string, data: any): ObjectReference {
+export function resolveObjectReference(
+  event: string,
+  data: any,
+): ObjectReference {
   const match = EVENT_OBJECTS.find(({ prefix }) => event.startsWith(prefix));
   if (!match) return { type: event.split('.')[0], id: data?.id ?? null };
 
@@ -44,7 +60,11 @@ export function resolveObjectReference(event: string, data: any): ObjectReferenc
   return { type: match.type, id: null };
 }
 
-export function buildThinPayload(event: string, data: any, eventId?: string): ThinPayload {
+export function buildThinPayload(
+  event: string,
+  data: any,
+  eventId?: string,
+): ThinPayload {
   return {
     id: eventId ?? randomUUID(),
     type: event,
@@ -54,7 +74,9 @@ export function buildThinPayload(event: string, data: any, eventId?: string): Th
 }
 
 /** Snapshot payloads name the event `event`; thin payloads name it `type`. */
-export function payloadEventType(payload: Record<string, any> | null | undefined): string | null {
+export function payloadEventType(
+  payload: Record<string, any> | null | undefined,
+): string | null {
   const type: unknown = payload?.event ?? payload?.type;
   return typeof type === 'string' ? type : null;
 }

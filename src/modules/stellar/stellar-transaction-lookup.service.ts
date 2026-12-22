@@ -1,7 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { StellarHorizonClientService } from './stellar-horizon-client.service';
 
-export type OnChainLookupStatus = 'success' | 'failed' | 'not_found' | 'unknown';
+export type OnChainLookupStatus =
+  | 'success'
+  | 'failed'
+  | 'not_found'
+  | 'unknown';
 
 export interface OnChainTransfer {
   destination: string;
@@ -64,7 +68,9 @@ export class StellarTransactionLookupService {
 
     for (let start = 0; start < pending.length; start += BATCH_SIZE) {
       const batch = await Promise.all(
-        pending.slice(start, start + BATCH_SIZE).map((hash) => this.fetch(hash)),
+        pending
+          .slice(start, start + BATCH_SIZE)
+          .map((hash) => this.fetch(hash)),
       );
       for (const transaction of batch) {
         found.set(transaction.hash, transaction);
@@ -87,16 +93,21 @@ export class StellarTransactionLookupService {
         .call();
       const operations = page.records as unknown as HorizonOperation[];
       this.horizonClient.recordSuccess();
-      if (operations.length === 0) return { hash, status: 'not_found', transfers: [] };
+      if (operations.length === 0)
+        return { hash, status: 'not_found', transfers: [] };
       return {
         hash,
-        status: operations.every((operation) => operation.transaction_successful)
+        status: operations.every(
+          (operation) => operation.transaction_successful,
+        )
           ? 'success'
           : 'failed',
         transfers: operations.flatMap(toTransfer),
       };
     } catch (error) {
-      if ((error as { response?: { status?: number } })?.response?.status === 404) {
+      if (
+        (error as { response?: { status?: number } })?.response?.status === 404
+      ) {
         return { hash, status: 'not_found', transfers: [] };
       }
       this.horizonClient.recordFailure();
@@ -112,8 +123,12 @@ export class StellarTransactionLookupService {
     if (this.cache.size >= CACHE_MAX) {
       this.cache.delete(this.cache.keys().next().value!);
     }
-    const ttl = transaction.status === 'not_found' ? NOT_FOUND_TTL_MS : SETTLED_TTL_MS;
-    this.cache.set(transaction.hash, { expiresAt: Date.now() + ttl, transaction });
+    const ttl =
+      transaction.status === 'not_found' ? NOT_FOUND_TTL_MS : SETTLED_TTL_MS;
+    this.cache.set(transaction.hash, {
+      expiresAt: Date.now() + ttl,
+      transaction,
+    });
   }
 }
 
@@ -125,7 +140,10 @@ function toTransfer(operation: HorizonOperation): OnChainTransfer[] {
       return [
         {
           destination: operation.to ?? '',
-          assetCode: operation.asset_type === 'native' ? 'XLM' : (operation.asset_code ?? ''),
+          assetCode:
+            operation.asset_type === 'native'
+              ? 'XLM'
+              : (operation.asset_code ?? ''),
           amount: operation.amount ?? '0',
         },
       ];
@@ -143,7 +161,9 @@ function toTransfer(operation: HorizonOperation): OnChainTransfer[] {
       return (operation.claimants ?? []).map(({ destination }) => ({
         destination,
         assetCode:
-          operation.asset === 'native' ? 'XLM' : (operation.asset ?? '').split(':')[0],
+          operation.asset === 'native'
+            ? 'XLM'
+            : (operation.asset ?? '').split(':')[0],
         amount: operation.amount ?? '0',
       }));
     default:

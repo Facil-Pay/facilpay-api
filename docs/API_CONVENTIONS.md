@@ -128,6 +128,19 @@ Without `expand`, related resources are returned as IDs only. With `expand`, the
 
 Not all endpoints or relations support expansion. Check the endpoint documentation.
 
+## Sparse Fields
+
+`GET` endpoints that return JSON accept `fields`, a comma-separated list of the fields to return. Use dots for nested fields:
+
+```bash
+curl "https://api.facilpay.com/v1/payments?limit=20&fields=id,status,amount,customer.email" \
+  -H "Authorization: Bearer <token>"
+```
+
+On paginated lists the selection applies to each item; `total`, `page` and `limit` are always returned. Naming a parent (`customer`) returns the whole object.
+
+Unknown fields return `400` with the rejected and allowed names in `unknownFields` and `allowedFields`. Fields the endpoint normally hides cannot be requested. A request may name up to 100 fields, each at most 200 characters and 5 levels deep.
+
 ## HTTP Headers
 
 ### Authentication

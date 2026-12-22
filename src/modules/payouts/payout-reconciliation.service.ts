@@ -1,8 +1,19 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { And, DataSource, In, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
+import {
+  And,
+  DataSource,
+  In,
+  LessThan,
+  MoreThanOrEqual,
+  Repository,
+} from 'typeorm';
 import { UserRole } from '../../common/constants/roles';
-import { LedgerAccount, LedgerEntry, LedgerReferenceType } from '../ledger/ledger-entry.entity';
+import {
+  LedgerAccount,
+  LedgerEntry,
+  LedgerReferenceType,
+} from '../ledger/ledger-entry.entity';
 import {
   InAppNotification,
   InAppNotificationType,
@@ -56,7 +67,12 @@ export class PayoutReconciliationService {
       skip: (page - 1) * limit,
       take: limit,
     });
-    return { data: await this.reconcile(merchantId, payouts), total, page, limit };
+    return {
+      data: await this.reconcile(merchantId, payouts),
+      total,
+      page,
+      limit,
+    };
   }
 
   /** Flat rows for the `payout_reconciliation` export, oldest first. */
@@ -117,13 +133,18 @@ export class PayoutReconciliationService {
       buildRow(
         payout,
         entriesByPayout.get(payout.id) ?? [],
-        payout.transactionHash ? transactions.get(payout.transactionHash) : undefined,
+        payout.transactionHash
+          ? transactions.get(payout.transactionHash)
+          : undefined,
       ),
     );
 
     // A notification problem must not hide the report itself.
     await this.syncMismatches(merchantId, rows).catch((error: unknown) =>
-      this.logger.error('Failed to record payout reconciliation mismatches', error),
+      this.logger.error(
+        'Failed to record payout reconciliation mismatches',
+        error,
+      ),
     );
     return rows;
   }
@@ -134,25 +155,42 @@ export class PayoutReconciliationService {
     rows: PayoutReconciliationRowDto[],
   ): Promise<void> {
     // An unreachable Horizon neither confirms nor clears a problem.
-    const checked = rows.filter((row) => row.onChainStatus !== PayoutOnChainStatus.UNKNOWN);
+    const checked = rows.filter(
+      (row) => row.onChainStatus !== PayoutOnChainStatus.UNKNOWN,
+    );
     if (checked.length === 0) return;
 
-    const open = await this.dataSource.getRepository(PayoutReconciliationMismatch).find({
-      where: { payoutId: In(checked.map((row) => row.payoutId)) },
-    });
+    const open = await this.dataSource
+      .getRepository(PayoutReconciliationMismatch)
+      .find({
+        where: { payoutId: In(checked.map((row) => row.payoutId)) },
+      });
     const key = (payoutId: string, type: string) => `${payoutId}:${type}`;
     const openKeys = new Set(open.map((item) => key(item.payoutId, item.type)));
     const current = checked.flatMap((row) =>
-      row.mismatches.map((type) => ({ payoutId: row.payoutId, merchantId, type })),
+      row.mismatches.map((type) => ({
+        payoutId: row.payoutId,
+        merchantId,
+        type,
+      })),
     );
-    const currentKeys = new Set(current.map((item) => key(item.payoutId, item.type)));
-    const added = current.filter((item) => !openKeys.has(key(item.payoutId, item.type)));
-    const resolved = open.filter((item) => !currentKeys.has(key(item.payoutId, item.type)));
+    const currentKeys = new Set(
+      current.map((item) => key(item.payoutId, item.type)),
+    );
+    const added = current.filter(
+      (item) => !openKeys.has(key(item.payoutId, item.type)),
+    );
+    const resolved = open.filter(
+      (item) => !currentKeys.has(key(item.payoutId, item.type)),
+    );
     if (added.length === 0 && resolved.length === 0) return;
 
     await this.dataSource.transaction(async (manager) => {
       if (resolved.length > 0) {
-        await manager.delete(PayoutReconciliationMismatch, resolved.map((item) => item.id));
+        await manager.delete(
+          PayoutReconciliationMismatch,
+          resolved.map((item) => item.id),
+        );
       }
       if (added.length === 0) return;
 
@@ -165,7 +203,9 @@ export class PayoutReconciliationService {
         .getMany();
       if (admins.length === 0) {
         // Leave the mismatches unrecorded so a later run can still notify.
-        this.logger.warn(`${added.length} payout mismatch(es) found but there is no administrator`);
+        this.logger.warn(
+          `${added.length} payout mismatch(es) found but there is no administrator`,
+        );
         return;
       }
 
@@ -208,7 +248,8 @@ function createdBetween(from?: string, to?: string) {
   if (start && end && start >= end) {
     throw new BadRequestException('from must be earlier than to');
   }
-  if (start && end) return { createdAt: And(MoreThanOrEqual(start), LessThan(end)) };
+  if (start && end)
+    return { createdAt: And(MoreThanOrEqual(start), LessThan(end)) };
   if (start) return { createdAt: MoreThanOrEqual(start) };
   if (end) return { createdAt: LessThan(end) };
   return {};
@@ -220,13 +261,17 @@ function buildRow(
   transaction: OnChainTransaction | undefined,
 ): PayoutReconciliationRowDto {
   const amount = toUnits(payout.amount);
-  const ledgerAmount = entries.reduce((sum, entry) => sum + toUnits(entry.amount), 0n);
+  const ledgerAmount = entries.reduce(
+    (sum, entry) => sum + toUnits(entry.amount),
+    0n,
+  );
   const onChainAmount =
     transaction?.status === 'success'
       ? transaction.transfers
           .filter(
             (transfer) =>
-              transfer.destination === payout.destination && transfer.assetCode === payout.currency,
+              transfer.destination === payout.destination &&
+              transfer.assetCode === payout.currency,
           )
           .reduce((sum, transfer) => sum + toUnits(transfer.amount), 0n)
       : null;
@@ -248,10 +293,13 @@ function buildRow(
     onChainStatus !== PayoutOnChainStatus.NOT_FOUND;
 
   if (payout.status === PayoutStatus.COMPLETED) {
-    if (entries.length === 0) mismatches.add(PayoutMismatchType.MISSING_LEDGER_ENTRY);
-    else if (ledgerAmount !== amount) mismatches.add(PayoutMismatchType.WRONG_AMOUNT);
+    if (entries.length === 0)
+      mismatches.add(PayoutMismatchType.MISSING_LEDGER_ENTRY);
+    else if (ledgerAmount !== amount)
+      mismatches.add(PayoutMismatchType.WRONG_AMOUNT);
     if (!hasTransaction) mismatches.add(PayoutMismatchType.MISSING_TX);
-    if (onChainStatus === PayoutOnChainStatus.FAILED) mismatches.add(PayoutMismatchType.FAILED_TX);
+    if (onChainStatus === PayoutOnChainStatus.FAILED)
+      mismatches.add(PayoutMismatchType.FAILED_TX);
     if (onChainAmount !== null && onChainAmount !== amount) {
       mismatches.add(PayoutMismatchType.WRONG_AMOUNT);
     }

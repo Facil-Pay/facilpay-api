@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import DataLoader from 'dataloader';
-import { DataSource, FindOptionsWhere, In, ObjectLiteral, ObjectType } from 'typeorm';
+import {
+  DataSource,
+  FindOptionsWhere,
+  In,
+  ObjectLiteral,
+  ObjectType,
+} from 'typeorm';
 import { Customer } from '../customers/customer.entity';
 import { InvoiceLineItem } from '../invoices/invoice-line-item.entity';
 import { Invoice } from '../invoices/invoice.entity';
@@ -37,12 +43,14 @@ export class GraphqlDataService {
     where: FindOptionsWhere<T>,
     { page, limit }: PageArgs,
   ): Promise<Page<T>> {
-    const [data, total] = await this.dataSource.getRepository(entity).findAndCount({
-      where,
-      order: { createdAt: 'DESC', id: 'DESC' } as never,
-      skip: (page - 1) * limit,
-      take: limit,
-    });
+    const [data, total] = await this.dataSource
+      .getRepository(entity)
+      .findAndCount({
+        where,
+        order: { createdAt: 'DESC', id: 'DESC' } as never,
+        skip: (page - 1) * limit,
+        take: limit,
+      });
     return { data, total, page, limit };
   }
 
@@ -53,10 +61,14 @@ export class GraphqlDataService {
   ): Promise<Page<Refund>> {
     const query = this.refundsOf(merchantId);
     if (filters.status) {
-      query.andWhere('CAST(refund.status AS text) = :status', { status: filters.status });
+      query.andWhere('CAST(refund.status AS text) = :status', {
+        status: filters.status,
+      });
     }
     if (filters.paymentId) {
-      query.andWhere('refund.paymentId = :paymentId', { paymentId: filters.paymentId });
+      query.andWhere('refund.paymentId = :paymentId', {
+        paymentId: filters.paymentId,
+      });
     }
     const [data, total] = await query
       .orderBy('refund.createdAt', 'DESC')
@@ -69,13 +81,18 @@ export class GraphqlDataService {
 
   /** Loaders batch and cache within one request; never share them between requests. */
   createLoaders(merchantId: string) {
-    const byId = <T extends ObjectLiteral & { id: string }>(entity: ObjectType<T>) =>
+    const byId = <T extends ObjectLiteral & { id: string }>(
+      entity: ObjectType<T>,
+    ) =>
       new DataLoader<string, T | null>(async (ids) => {
         // Some references are free text, which Postgres cannot compare to a uuid.
         const valid = ids.filter((id) => isUUID(id));
         const rows = valid.length
           ? await this.dataSource.getRepository(entity).find({
-              where: { id: In(valid), merchantId } as unknown as FindOptionsWhere<T>,
+              where: {
+                id: In(valid),
+                merchantId,
+              } as unknown as FindOptionsWhere<T>,
             })
           : [];
         const found = new Map(rows.map((row) => [row.id, row]));
@@ -97,15 +114,19 @@ export class GraphqlDataService {
         const found = new Map(rows.map((row) => [row.id, row]));
         return ids.map((id) => found.get(id) ?? null);
       }),
-      lineItems: new DataLoader<string, InvoiceLineItem[]>(async (invoiceIds) => {
-        // Invoice ids come from invoices already loaded for this merchant.
-        const rows = await this.dataSource.getRepository(InvoiceLineItem).find({
-          where: { invoiceId: In([...invoiceIds]) },
-          order: { id: 'ASC' },
-        });
-        const groups = groupBy(rows, (row) => row.invoiceId);
-        return invoiceIds.map((id) => groups.get(id) ?? []);
-      }),
+      lineItems: new DataLoader<string, InvoiceLineItem[]>(
+        async (invoiceIds) => {
+          // Invoice ids come from invoices already loaded for this merchant.
+          const rows = await this.dataSource
+            .getRepository(InvoiceLineItem)
+            .find({
+              where: { invoiceId: In([...invoiceIds]) },
+              order: { id: 'ASC' },
+            });
+          const groups = groupBy(rows, (row) => row.invoiceId);
+          return invoiceIds.map((id) => groups.get(id) ?? []);
+        },
+      ),
       paymentRefunds: childLoader(async (paymentIds, limit) => {
         const ids = await this.latestIds(
           `SELECT r."id", r."paymentId"::text AS "parentId", r."createdAt"
@@ -176,7 +197,9 @@ export class GraphqlDataService {
   ): Promise<Map<string, T[]>> {
     if (references.length === 0) return new Map();
     const rows = await this.dataSource.getRepository(entity).find({
-      where: { id: In(references.map((reference) => reference.id)) } as unknown as FindOptionsWhere<T>,
+      where: {
+        id: In(references.map((reference) => reference.id)),
+      } as unknown as FindOptionsWhere<T>,
     });
     const byId = new Map(rows.map((row) => [row.id, row]));
     const groups = groupBy(references, (reference) => reference.parentId);
@@ -213,10 +236,14 @@ function childLoader<T>(
       }
       const results = new Map(
         await Promise.all(
-          [...byLimit].map(async ([limit, ids]) => [limit, await load(ids, limit)] as const),
+          [...byLimit].map(
+            async ([limit, ids]) => [limit, await load(ids, limit)] as const,
+          ),
         ),
       );
-      return keys.map(({ parentId, limit }) => results.get(limit)?.get(parentId) ?? []);
+      return keys.map(
+        ({ parentId, limit }) => results.get(limit)?.get(parentId) ?? [],
+      );
     },
     { cacheKeyFn: ({ parentId, limit }) => `${limit}:${parentId}` },
   );

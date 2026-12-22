@@ -1,5 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 
 export class GraphqlRequestDto {
   @ApiProperty({
@@ -17,13 +23,18 @@ export class GraphqlRequestDto {
   @IsObject()
   variables?: Record<string, unknown> | null;
 
-  @ApiPropertyOptional({ description: 'Required when the document has several operations.' })
+  @ApiPropertyOptional({
+    description: 'Required when the document has several operations.',
+  })
   @IsOptional()
   @IsString()
   operationName?: string | null;
 
   /** Sent by some clients; accepted and ignored. */
-  @ApiPropertyOptional({ type: Object, description: 'Accepted for client compatibility and ignored.' })
+  @ApiPropertyOptional({
+    type: Object,
+    description: 'Accepted for client compatibility and ignored.',
+  })
   @IsOptional()
   @IsObject()
   extensions?: Record<string, unknown> | null;

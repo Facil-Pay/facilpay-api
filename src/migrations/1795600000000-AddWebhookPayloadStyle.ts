@@ -9,6 +9,8 @@ export class AddWebhookPayloadStyle1795600000000 implements MigrationInterface {
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`ALTER TABLE "webhook_endpoints" DROP COLUMN "payloadStyle"`);
+    await queryRunner.query(
+      `ALTER TABLE "webhook_endpoints" DROP COLUMN "payloadStyle"`,
+    );
   }
 }

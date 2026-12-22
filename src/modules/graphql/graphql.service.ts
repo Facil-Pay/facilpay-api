@@ -40,7 +40,10 @@ export class GraphqlService {
   ) {
     this.limits = {
       depth: positiveInt(config.get('GRAPHQL_MAX_DEPTH'), DEFAULT_MAX_DEPTH),
-      complexity: positiveInt(config.get('GRAPHQL_MAX_COMPLEXITY'), DEFAULT_MAX_COMPLEXITY),
+      complexity: positiveInt(
+        config.get('GRAPHQL_MAX_COMPLEXITY'),
+        DEFAULT_MAX_COMPLEXITY,
+      ),
     };
     const introspection = config.get<string>('GRAPHQL_INTROSPECTION');
     this.introspection = introspection
@@ -66,7 +69,9 @@ export class GraphqlService {
     const invalid = validate(
       this.schema,
       document,
-      this.introspection ? specifiedRules : [...specifiedRules, NoSchemaIntrospectionCustomRule],
+      this.introspection
+        ? specifiedRules
+        : [...specifiedRules, NoSchemaIntrospectionCustomRule],
       // Suggestions would leak field names while introspection is off.
       { maxErrors: 10, hideSuggestions: !this.introspection },
     );
@@ -116,23 +121,35 @@ export class GraphqlService {
     return {
       statusCode: 200,
       body: {
-        ...(result.errors ? { errors: result.errors.map((error) => this.format(error)) } : {}),
+        ...(result.errors
+          ? { errors: result.errors.map((error) => this.format(error)) }
+          : {}),
         data: result.data,
       },
     };
   }
 
   private reject(errors: readonly GraphQLError[]): GraphqlResponse {
-    return { statusCode: 400, body: { errors: errors.map((error) => this.format(error)) } };
+    return {
+      statusCode: 400,
+      body: { errors: errors.map((error) => this.format(error)) },
+    };
   }
 
   /** Hides messages of unexpected errors, which may contain SQL. */
   private format(error: GraphQLError): GraphQLFormattedError {
     const cause = error.originalError;
-    if (!cause || cause instanceof GraphQLError || cause instanceof HttpException) {
+    if (
+      !cause ||
+      cause instanceof GraphQLError ||
+      cause instanceof HttpException
+    ) {
       return error.toJSON();
     }
-    this.logger.error(`GraphQL resolver failed at ${error.path?.join('.')}`, cause.stack);
+    this.logger.error(
+      `GraphQL resolver failed at ${error.path?.join('.')}`,
+      cause.stack,
+    );
     return {
       message: 'Internal server error',
       locations: error.locations,

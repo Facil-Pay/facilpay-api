@@ -62,6 +62,7 @@ POST /v1/webhooks
 | -------- | ---------- | -------- | -------------------------------------------------------- |
 | `url`    | `string`   | Yes      | HTTPS URL that will receive POST requests                |
 | `events` | `string[]` | Yes      | One or more supported event types to subscribe to        |
+| `payloadStyle` | `string` | No | `snapshot` (default) or `thin`; see [Thin payloads](#thin-payloads) |
 
 **Response — `201 Created`**
 
@@ -298,6 +299,23 @@ Every webhook delivery uses the same envelope:
 | `data`      | `object` | Event-specific payload (entity snapshots)    |
 
 The `data` object mirrors the persisted entity state at the moment of dispatch — consumers can use it directly without a follow-up API call.
+
+### Thin Payloads
+
+Set `payloadStyle` to `thin` when creating or updating an endpoint to receive only a reference to the object. Fetch the object from the API when you need its current state.
+
+```json
+{
+  "id": "0b8f6c52-6a0e-4c0e-9a55-1f7f0f0b7c11",
+  "type": "payment.completed",
+  "object": { "type": "payment", "id": "123e4567-e89b-12d3-a456-426614174000" },
+  "created": "2026-01-26T10:05:00.000Z"
+}
+```
+
+The event name is in `type`, not `event`. `object.id` is `null` when the event has no single object. A refund that failed before it was recorded refers to its payment.
+
+Signatures are computed the same way for both styles. Thin payloads look the same in every API version; the endpoint's version is still sent in `X-FacilPay-Api-Version`. REST hook subscriptions always receive snapshots.
 
 ### Dispute and Refund Lifecycle Payloads
 
