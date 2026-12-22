@@ -1,13 +1,14 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { HttpService } from '@nestjs/axios';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { AppLogger } from '../logger/logger.service';
 import { Logger } from 'pino';
 import { RatesRedisService } from './rates-redis.service';
 import { FxRateProvider } from './fx-rate-provider.interface';
 import { ExchangeRateHostProvider } from './providers/exchangerate-host.provider';
 import { FixerIoProvider } from './providers/fixer-io.provider';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 export interface RateResult {
   from: string;
@@ -114,7 +115,7 @@ export class RatesService {
     }
   }
 
-  @Cron(CronExpression.EVERY_MINUTE)
+  @SingletonCron(CronExpression.EVERY_MINUTE)
   async refreshTrackedRates(): Promise<void> {
     for (const key of this.trackedPairs) {
       const [, , from, to] = key.split(':');

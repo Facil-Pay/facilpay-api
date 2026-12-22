@@ -7,7 +7,7 @@ import {
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import {
   RecurringPayment,
   RecurringPaymentInterval,
@@ -36,6 +36,7 @@ import {
   RecurringPaymentChargeStatus,
 } from './recurring-payment-charge.entity';
 import { Customer } from '../customers/customer.entity';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 interface PayerCancellationTokenPayload {
   planId: string;
@@ -447,7 +448,7 @@ export class RecurringPaymentsService {
    * Guarded by an idempotency key per scheduled run to avoid double-charging
    * if the sweep overlaps or is retried.
    */
-  @Cron(CronExpression.EVERY_MINUTE)
+  @SingletonCron(CronExpression.EVERY_MINUTE)
   async processDuePlans(): Promise<void> {
     const duePlans = await this.recurringPaymentRepository.find({
       where: [
@@ -646,7 +647,7 @@ export class RecurringPaymentsService {
     );
   }
 
-  @Cron(CronExpression.EVERY_MINUTE)
+  @SingletonCron(CronExpression.EVERY_MINUTE)
   async notifyTrialEnding(): Promise<void> {
     const plans = await this.recurringPaymentRepository.find({
       where: { status: RecurringPaymentStatus.TRIALING },
@@ -714,7 +715,7 @@ export class RecurringPaymentsService {
    * Runs daily to find plans whose next charge is within the notification window.
    * Sends at most one notification per cycle (tracked by lastNotifiedCycle).
    */
-  @Cron(CronExpression.EVERY_DAY_AT_8AM)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_8AM)
   async notifyUpcomingCharges(): Promise<void> {
     const plans = await this.recurringPaymentRepository.find({
       where: {

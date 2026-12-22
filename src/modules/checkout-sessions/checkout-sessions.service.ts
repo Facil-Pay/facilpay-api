@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { randomBytes } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { CheckoutSession, CheckoutSessionStatus, LineItem } from './entities/checkout-session.entity';
@@ -20,6 +20,7 @@ import { Payment, PaymentStatus } from '../payments/payment.entity';
 import { CouponsService, calculateCouponDiscount } from '../coupons/coupons.service';
 import { AppLogger } from '../logger/logger.service';
 import type { Logger } from 'pino';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 export const DEFAULT_LOCALE = 'en';
 export const SUPPORTED_LOCALES = ['en', 'fr', 'es', 'pt'] as const;
@@ -786,7 +787,7 @@ export class CheckoutSessionsService {
   /**
    * Cron job to expire stale sessions
    */
-  @Cron(CronExpression.EVERY_10_MINUTES)
+  @SingletonCron(CronExpression.EVERY_10_MINUTES)
   async handleCron(): Promise<void> {
     await this.expireStaleSessions();
   }

@@ -1,11 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThanOrEqual, MoreThanOrEqual, In } from 'typeorm';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { Payment, PaymentStatus } from './payment.entity';
 import { InvoiceReminder, InvoiceReminderType } from './invoice-reminder.entity';
 import { MerchantsService } from '../merchants/merchants.service';
 import { AppLogger } from '../logger/logger.service';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 @Injectable()
 export class InvoiceReminderService {
@@ -27,7 +28,7 @@ export class InvoiceReminderService {
    * 1. Mark OPEN (PENDING) payments past dueDate as OVERDUE
    * 2. Process and send due reminders
    */
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
   async processInvoiceReminders(): Promise<void> {
     this.logger.info('Starting invoice reminder processing');
     const now = new Date();

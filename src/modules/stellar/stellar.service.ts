@@ -10,8 +10,8 @@ import { AddTrustlineDto } from './dto/add-trustline.dto';
 import { RemoveTrustlineDto } from './dto/remove-trustline.dto';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { StellarHorizonClientService } from './stellar-horizon-client.service';
-import { Cron } from '@nestjs/schedule';
 import { MailService } from '../auth/mail/mail.service';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 export interface StellarLowBalanceThreshold {
   assetCode: string;
@@ -260,7 +260,7 @@ export class StellarService {
     return { ...this.lowBalanceHealth, lowAssets: [...this.lowBalanceHealth.lowAssets] };
   }
 
-  @Cron('*/10 * * * *')
+  @SingletonCron('*/10 * * * *')
   async monitorDistributionBalances(): Promise<void> {
     const thresholds = parseLowBalanceThresholds(
       this.configService.get<string>('STELLAR_LOW_BALANCE_THRESHOLDS', ''),

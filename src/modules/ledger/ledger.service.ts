@@ -1,7 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { BalanceHistoryDto } from './dto/balance-history.dto';
 import { MerchantSettings } from '../merchants/entities/merchant-settings.entity';
-import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, SelectQueryBuilder } from 'typeorm';
 import { LedgerAccount, LedgerEntry } from './ledger-entry.entity';
@@ -12,6 +11,7 @@ import {
 import { GetLedgerEntriesDto } from './dto/get-ledger-entries.dto';
 import { PaginatedResult } from '../../common/interfaces/paginated-result.interface';
 import { buildCsv, EXPORT_COLUMNS } from '../exports/exports.service';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 /**
  * Largest range `format=csv` builds inline. Bigger ranges must run as a
@@ -231,7 +231,7 @@ export class LedgerService {
     return report;
   }
 
-  @Cron('0 3 * * *')
+  @SingletonCron('0 3 * * *')
   async scheduledConsistencyCheck(): Promise<void> {
     await this.checkConsistency();
   }
