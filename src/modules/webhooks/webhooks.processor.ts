@@ -15,6 +15,7 @@ import { validateHeaders } from './header-security';
 import { truncateResponseBody } from './delivery-response';
 import { isPreviousSecretActive, signBody, signBodyEd25519 } from './webhook-signing';
 import { WebhookSigningKeysService } from './webhook-signing-keys.service';
+import { WebhookClientCertificatesService } from './webhook-client-certificates.service';
 import { performance } from 'perf_hooks';
 
 @Processor('webhooks', { limiter: { max: 10, duration: 1000 } })
@@ -32,6 +33,7 @@ export class WebhooksProcessor extends WorkerHost {
     appLogger: AppLogger,
     @Optional() private readonly awsDestinationService?: AwsDestinationService,
     @Optional() private readonly signingKeysService?: WebhookSigningKeysService,
+    @Optional() private readonly clientCertificatesService?: WebhookClientCertificatesService,
   ) {
     super();
     this.logger = appLogger.child({ module: WebhooksProcessor.name });
@@ -76,12 +78,17 @@ export class WebhooksProcessor extends WorkerHost {
         signature = signBodyEd25519(body, await this.signingKeysService.getSigningKey());
       }
       if (endpoint.headers) validateHeaders(endpoint.headers);
+      // mTLS: present the endpoint's client certificate when one is configured.
+      const httpsAgent = isHttp
+        ? await this.clientCertificatesService?.getHttpsAgent(endpoint.id)
+        : undefined;
       const response = endpoint.destinationType && endpoint.destinationType !== 'http'
         ? await this.awsDestinationService!.deliver(endpoint, payload, deliveryId)
         : await firstValueFrom(
         this.httpService.post(endpoint.url, payload, {
           timeout: 10_000,
           maxRedirects: 0,
+          ...(httpsAgent ? { httpsAgent } : {}),
           headers: {
             ...endpoint.headers,
             'Content-Type': 'application/json',
