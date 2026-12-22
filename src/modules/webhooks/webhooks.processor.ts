@@ -12,6 +12,7 @@ import { WebhooksService } from './webhooks.service';
 import { WebhookDelivery, WebhookDeliveryStatus } from './entities/webhook-delivery.entity';
 import { WebhookEndpoint } from './entities/webhook-endpoint.entity';
 import { validateHeaders } from './header-security';
+import { payloadEventType } from './payload-serializers';
 import { truncateResponseBody } from './delivery-response';
 import { isPreviousSecretActive, signBody, signBodyEd25519 } from './webhook-signing';
 import { WebhookSigningKeysService } from './webhook-signing-keys.service';
@@ -86,7 +87,7 @@ export class WebhooksProcessor extends WorkerHost {
             ...endpoint.headers,
             'Content-Type': 'application/json',
             'X-FacilPay-Signature': signature,
-            'X-FacilPay-Event': payload.event || 'webhook',
+            'X-FacilPay-Event': payloadEventType(payload) || 'webhook',
             'X-FacilPay-Api-Version': endpoint.apiVersion || '2026-09-01',
           },
         }),

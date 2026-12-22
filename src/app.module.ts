@@ -32,6 +32,7 @@ import { SessionsModule } from './modules/sessions/sessions.module';
 import { CheckoutSessionsModule } from './modules/checkout-sessions/checkout-sessions.module';
 import { SecurityHeadersMiddleware } from './common/middleware/security-headers.middleware';
 import { ETagInterceptor } from './common/interceptors/etag.interceptor';
+import { SparseFieldsInterceptor } from './common/interceptors/sparse-fields.interceptor';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { EventsModule } from './modules/events/events.module';
 import { ReportsModule } from './modules/reports/reports.module';
@@ -45,6 +46,7 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { UnmatchedTransactionsModule } from './modules/unmatched-transactions/unmatched-transactions.module';
 import { AnchorsModule } from './modules/anchors/anchors.module';
 import { ExportsModule } from './modules/exports/exports.module';
+import { GraphqlModule } from './modules/graphql/graphql.module';
 
 import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
 
@@ -95,6 +97,7 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     UnmatchedTransactionsModule,
     AnchorsModule,
     ExportsModule,
+    GraphqlModule,
   ],
   controllers: [AppController],
   providers: [
@@ -102,6 +105,11 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     {
       provide: APP_INTERCEPTOR,
       useClass: ETagInterceptor,
+    },
+    // After ETagInterceptor, so ETags are computed from the trimmed body.
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: SparseFieldsInterceptor,
     },
   ],
 })

@@ -30,6 +30,8 @@ import { SettlementStatus } from '../settlements/entities/settlement.entity';
 import { PaginatedResult } from '../../common/interfaces/paginated-result.interface';
 import { fromUnits, toUnits } from './payout-amount.util';
 import { UsersService } from '../users/users.service';
+import { LedgerAccount, LedgerReferenceType } from '../ledger/ledger-entry.entity';
+import { appendLedgerTransaction } from '../ledger/ledger-transaction';
 
 export const PAYOUTS_QUEUE = 'payouts';
 
@@ -312,6 +314,7 @@ export class PayoutsService {
     let payout = await this.payoutRepo.findOneByOrFail({ id: payoutId });
     await this.dispatchEvent(payout, 'payout.submitted');
 
+    let transactionHash: string;
     try {
       await this.usersService.assertMerchantActive(payout.merchantId);
       const result: any = await this.stellarService.sendPayout({
@@ -332,13 +335,7 @@ export class PayoutsService {
       if (!result?.hash) {
         throw new Error('Stellar submission returned no transaction hash');
       }
-
-      payout.status = PayoutStatus.COMPLETED;
-      payout.transactionHash = result.hash;
-      payout.completedAt = new Date();
-      payout = await this.payoutRepo.save(payout);
-      await this.dispatchEvent(payout, 'payout.completed');
-      return payout;
+      transactionHash = result.hash;
     } catch (error) {
       payout.status = PayoutStatus.FAILED;
       payout.failureReason = error instanceof Error ? error.message : String(error);
@@ -347,6 +344,44 @@ export class PayoutsService {
       this.logger.error(`Payout ${payout.id} failed: ${payout.failureReason}`);
       await this.dispatchEvent(payout, 'payout.failed');
       return payout;
+    }
+
+    // The money has left. Nothing below may mark the payout FAILED, because
+    // that would return its amount to the available balance.
+    payout.status = PayoutStatus.COMPLETED;
+    payout.transactionHash = transactionHash;
+    payout.completedAt = new Date();
+    payout = await this.saveCompleted(payout);
+    await this.dispatchEvent(payout, 'payout.completed');
+    return payout;
+  }
+
+  /** Saves a completed payout together with its ledger entries. */
+  private async saveCompleted(payout: Payout): Promise<Payout> {
+    const line = {
+      merchantId: payout.merchantId,
+      currency: payout.currency,
+      referenceType: LedgerReferenceType.PAYOUT,
+      referenceId: payout.id,
+    };
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        const saved = await manager.save(payout);
+        await appendLedgerTransaction(manager, {
+          lines: [
+            { ...line, account: LedgerAccount.AVAILABLE, amount: `-${payout.amount}` },
+            { ...line, account: LedgerAccount.PAYOUT, amount: payout.amount },
+          ],
+        });
+        return saved;
+      });
+    } catch (error) {
+      // Reconciliation reports the gap as missing_ledger_entry.
+      this.logger.error(
+        `Payout ${payout.id} (tx ${payout.transactionHash}) completed but was not posted to the ledger`,
+        error,
+      );
+      return this.payoutRepo.save(payout);
     }
   }
 

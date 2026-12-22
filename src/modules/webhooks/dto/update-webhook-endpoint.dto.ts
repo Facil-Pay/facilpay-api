@@ -2,6 +2,8 @@ import { IsUrl, IsArray, ArrayNotEmpty, IsEnum, ArrayUnique, IsOptional, IsBoole
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { WEBHOOK_EVENT_TYPES, WebhookEventType } from '../entities/webhook-endpoint.entity';
 import { SUPPORTED_API_VERSIONS, CURRENT_API_VERSION } from '../payload-serializers/registry';
+import { WEBHOOK_PAYLOAD_STYLES } from '../payload-serializers/thin';
+import type { WebhookPayloadStyle } from '../payload-serializers/thin';
 import { WEBHOOK_SIGNATURE_SCHEMES, WebhookSignatureScheme } from '../webhook-signing';
 import { IsObject } from 'class-validator';
 import { IsIn, MaxLength } from 'class-validator';
@@ -80,4 +82,16 @@ export class UpdateWebhookEndpointDto {
     example: 'ed25519',
   })
   signatureScheme?: WebhookSignatureScheme;
+
+  @IsOptional()
+  @IsIn(WEBHOOK_PAYLOAD_STYLES, {
+    message: `payloadStyle must be one of: ${WEBHOOK_PAYLOAD_STYLES.join(', ')}`,
+  })
+  @ApiPropertyOptional({
+    description:
+      'Switch between `snapshot` and `thin` bodies. Applies to events fired after the change; retries and replays resend the stored body.',
+    enum: WEBHOOK_PAYLOAD_STYLES,
+    example: 'thin',
+  })
+  payloadStyle?: WebhookPayloadStyle;
 }

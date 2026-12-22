@@ -11,6 +11,7 @@ import { WebhooksModule } from '../webhooks/webhooks.module';
 import { EventsModule } from '../events/events.module';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { PAYOUTS_QUEUE, PayoutsService } from './payouts.service';
+import { PayoutReconciliationService } from './payout-reconciliation.service';
 import { PayoutsProcessor } from './payouts.processor';
 import { AdminPayoutsController, PayoutsController } from './payouts.controller';
 import { UsersModule } from '../users/users.module';
@@ -29,7 +30,7 @@ import { UsersModule } from '../users/users.module';
     UsersModule,
   ],
   controllers: [PayoutsController, AdminPayoutsController],
-  providers: [PayoutsService, PayoutsProcessor],
-  exports: [PayoutsService],
+  providers: [PayoutsService, PayoutReconciliationService, PayoutsProcessor],
+  exports: [PayoutsService, PayoutReconciliationService],
 })
 export class PayoutsModule {}

@@ -81,6 +81,8 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { User } from '../users/user.entity';
 import { VerifyTransactionDto } from './dto/verify-transaction.dto';
 import { PaymentVerificationService } from './payment-verification.service';
+import { SparseFields } from '../../common/decorators/sparse-fields.decorator';
+import { PAYMENT_DETAIL_FIELDS, PAYMENT_FIELDS } from './payment-fields';
 
 @ApiTags('payments')
 @Controller('v1/payments')
@@ -416,6 +418,7 @@ export class PaymentsController {
   }
 
   @Get()
+  @SparseFields(...PAYMENT_FIELDS)
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('bearer')
   @ApiOperation({
@@ -533,6 +536,7 @@ export class PaymentsController {
   }
 
   @Get(':id')
+  @SparseFields(...PAYMENT_DETAIL_FIELDS)
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('bearer')
   @ApiOperation({

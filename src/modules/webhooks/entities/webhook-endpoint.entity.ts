@@ -8,6 +8,8 @@ import {
 } from 'typeorm';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CURRENT_API_VERSION } from '../payload-serializers/registry';
+import { DEFAULT_PAYLOAD_STYLE, WEBHOOK_PAYLOAD_STYLES } from '../payload-serializers/thin';
+import type { WebhookPayloadStyle } from '../payload-serializers/thin';
 import { encryptedHeadersTransformer } from '../header-security';
 import {
   DEFAULT_SIGNATURE_SCHEME,
@@ -138,6 +140,15 @@ export class WebhookEndpoint {
   @Column({ length: 20, default: CURRENT_API_VERSION })
   @ApiProperty({ example: '2026-09-01', description: 'Payload version for this endpoint' })
   apiVersion: string;
+
+  @Column({ type: 'varchar', length: 16, default: DEFAULT_PAYLOAD_STYLE })
+  @ApiProperty({
+    enum: WEBHOOK_PAYLOAD_STYLES,
+    default: DEFAULT_PAYLOAD_STYLE,
+    description:
+      '`snapshot` (default) sends the object as it was when the event fired. `thin` sends only `id`, `type`, `object` (type and id) and `created`; fetch the object from the API.',
+  })
+  payloadStyle: WebhookPayloadStyle = DEFAULT_PAYLOAD_STYLE;
 
   @CreateDateColumn()
   @ApiProperty({ example: '2026-01-26T10:00:00.000Z' })

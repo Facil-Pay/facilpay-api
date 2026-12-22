@@ -43,13 +43,43 @@ import { CreatePayoutDto } from './dto/create-payout.dto';
 import { ListPayoutsDto, PayoutBalanceQueryDto } from './dto/list-payouts.dto';
 import { SetPayoutLimitDto } from './dto/set-payout-limit.dto';
 import { Payout } from './entities/payout.entity';
+import { PayoutReconciliationService } from './payout-reconciliation.service';
+import {
+  PayoutReconciliationQueryDto,
+  PayoutReconciliationReportDto,
+} from './dto/payout-reconciliation.dto';
+import { entityFields, SparseFields } from '../../common/decorators/sparse-fields.decorator';
+
+const RECONCILIATION_FIELDS = [
+  'payoutId',
+  'reference',
+  'status',
+  'amount',
+  'currency',
+  'destination',
+  'ledgerEntry',
+  'ledgerEntry.id',
+  'ledgerEntry.transactionId',
+  'ledgerEntry.amount',
+  'ledgerEntry.createdAt',
+  'transactionHash',
+  'onChainStatus',
+  'onChainAmount',
+  'reconciled',
+  'mismatches',
+  'createdAt',
+  'completedAt',
+];
 
 @ApiTags('payouts')
 @ApiBearerAuth('bearer')
 @UseGuards(JwtAuthGuard)
 @Controller('v1/payouts')
 export class PayoutsController {
-  constructor(private readonly payoutsService: PayoutsService) {}
+  constructor(
+    private readonly payoutsService: PayoutsService,
+    private readonly reconciliationService: PayoutReconciliationService,
+  ) {}
 
   @Post()
   @UseGuards(PermissionsGuard)
@@ -104,6 +134,7 @@ export class PayoutsController {
   }
 
   @Get()
+  @SparseFields(...entityFields(Payout))
   @ApiOperation({ summary: 'List payouts for the authenticated merchant' })
   @ApiOkResponse({ description: 'Paginated payouts.' })
   findAll(@CurrentUser() user: User, @Query() query: ListPayoutsDto) {
@@ -120,7 +151,28 @@ export class PayoutsController {
     return this.payoutsService.getBalance(user.id, query.currency);
   }
 
+  @Get('reconciliation')
+  @SparseFields(...RECONCILIATION_FIELDS)
+  @ApiOperation({
+    summary: 'Reconcile payouts against the ledger and the Stellar network',
+    description:
+      'Lists each payout created in the period with its ledger entry, transaction hash and on-chain status, oldest first. ' +
+      '`mismatches` flags `missing_tx`, `wrong_amount`, `failed_tx`, `missing_ledger_entry` and `unexpected_tx`; new mismatches notify administrators once. ' +
+      'An `onChainStatus` of `unknown` means Horizon could not be reached and is not a mismatch. ' +
+      'For CSV, use `POST /v1/exports` with type `payout_reconciliation`.',
+  })
+  @ApiOkResponse({ description: 'Paginated reconciliation report.', type: PayoutReconciliationReportDto })
+  @ApiBadRequestResponse({ description: '`from` is not earlier than `to`.' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
+  getReconciliation(
+    @CurrentUser() user: User,
+    @Query() query: PayoutReconciliationQueryDto,
+  ): Promise<PayoutReconciliationReportDto> {
+    return this.reconciliationService.getReport(user.id, query);
+  }
+
   @Get(':id')
+  @SparseFields(...entityFields(Payout))
   @ApiOperation({ summary: 'Get a payout' })
   @ApiOkResponse({ description: 'Payout found.', type: Payout })
   @ApiNotFoundResponse({ description: 'Payout not found.' })

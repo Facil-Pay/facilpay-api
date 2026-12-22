@@ -30,7 +30,7 @@ export class GetLedgerEntriesDto {
   limit: number = 20;
 
   @IsString()
-  @Length(3, 3)
+  @Length(1, 12)
   @IsOptional()
   @ApiPropertyOptional({ example: 'USD' })
   currency?: string;
