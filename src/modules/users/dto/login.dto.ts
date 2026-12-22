@@ -54,4 +54,13 @@ export class LoginDto {
     maxLength: 128,
   })
   deviceId?: string;
+
+  @IsOptional()
+  @IsString()
+  @ApiPropertyOptional({
+    description:
+      'reCAPTCHA token from the client. Required when CAPTCHA verification is enabled.',
+    example: '03AGdBq27X...',
+  })
+  captchaToken?: string;
 }

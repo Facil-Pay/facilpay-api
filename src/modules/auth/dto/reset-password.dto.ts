@@ -1,13 +1,14 @@
 import {
   IsEmail,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class ResetPasswordDto {
   @IsString()
@@ -45,4 +46,13 @@ export class ResetPasswordDto {
     maxLength: 128,
   })
   newPassword: string;
+
+  @IsOptional()
+  @IsString()
+  @ApiPropertyOptional({
+    description:
+      'reCAPTCHA token from the client. Required when CAPTCHA verification is enabled.',
+    example: '03AGdBq27X...',
+  })
+  captchaToken?: string;
 }

@@ -34,6 +34,7 @@ import { AuthThrottle } from '../throttler/throttler.decorator';
 import { Public } from './decorators/public.decorator';
 import { RolesGuard } from './roles.guard';
 import { PermissionsGuard } from './guards/permissions.guard';
+import { CaptchaGuard } from './guards/captcha.guard';
 import { Roles } from './decorators/roles.decorator';
 import { Permissions } from './decorators/permissions.decorator';
 import { CurrentUser } from './decorators/current-user.decorator';
@@ -89,7 +90,9 @@ export class AuthController {
   @Public()
   @Post('magic-link')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Email a single-use sign-in link valid for 15 minutes' })
+  @ApiOperation({
+    summary: 'Email a single-use sign-in link valid for 15 minutes',
+  })
   requestMagicLink(@Body() dto: RequestMagicLinkDto, @Req() req: Request) {
     return this.authService.requestMagicLink(dto.email, req.ip);
   }
@@ -98,17 +101,26 @@ export class AuthController {
   @Public()
   @Post('magic-link/verify')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Redeem a sign-in link; requires a second factor when configured' })
+  @ApiOperation({
+    summary: 'Redeem a sign-in link; requires a second factor when configured',
+  })
   verifyMagicLink(@Body() dto: VerifyMagicLinkDto, @Req() req: Request) {
-    return this.authService.verifyMagicLink(dto.token, req.ip, req.headers['user-agent'], dto.deviceId, dto.twoFactorCode);
+    return this.authService.verifyMagicLink(
+      dto.token,
+      req.ip,
+      req.headers['user-agent'],
+      dto.deviceId,
+      dto.twoFactorCode,
+    );
   }
 
   @AuthThrottle()
+  @UseGuards(CaptchaGuard)
   @Post('register')
   @ApiOperation({
     summary: 'Register a new user',
     description:
-      'Creates a new user account. Sends a verification email. Rate limited to 5 requests per 15 minutes.',
+      'Creates a new user account. Sends a verification email. Rate limited to 5 requests per 15 minutes. Requires CAPTCHA verification when enabled.',
   })
   @ApiBody({
     type: RegisterDto,
@@ -160,12 +172,13 @@ export class AuthController {
   }
 
   @AuthThrottle()
+  @UseGuards(CaptchaGuard)
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Login',
     description:
-      'Authenticates a verified user and returns JWT access token, refresh token, and user. Implements account lockout after 5 failed attempts (15 minutes). Rate limited to 5 requests per 15 minutes.',
+      'Authenticates a verified user and returns JWT access token, refresh token, and user. Implements account lockout after 5 failed attempts (15 minutes). Rate limited to 5 requests per 15 minutes. Requires CAPTCHA verification when enabled.',
   })
   @ApiBody({
     type: LoginDto,
@@ -256,7 +269,9 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('bearer')
   @ApiOperation({ summary: 'Create passkey registration options' })
-  @ApiOkResponse({ description: 'Registration options and a short-lived challenge token.' })
+  @ApiOkResponse({
+    description: 'Registration options and a short-lived challenge token.',
+  })
   async getWebAuthnRegistrationOptions(@CurrentUser() user: User) {
     return this.webAuthnService.registrationOptions(user.id);
   }
@@ -285,9 +300,14 @@ export class AuthController {
   @Public()
   @Post('webauthn/authentication/options')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Create passkey authentication options after password verification' })
+  @ApiOperation({
+    summary:
+      'Create passkey authentication options after password verification',
+  })
   @ApiBody({ type: WebAuthnAuthenticationOptionsDto })
-  @ApiOkResponse({ description: 'Authentication options and a short-lived challenge token.' })
+  @ApiOkResponse({
+    description: 'Authentication options and a short-lived challenge token.',
+  })
   async getWebAuthnAuthenticationOptions(
     @Body() dto: WebAuthnAuthenticationOptionsDto,
   ) {
@@ -323,7 +343,9 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('bearer')
   @ApiOperation({ summary: 'List registered passkeys' })
-  @ApiOkResponse({ description: 'Passkey metadata; public keys are never returned.' })
+  @ApiOkResponse({
+    description: 'Passkey metadata; public keys are never returned.',
+  })
   async listWebAuthnCredentials(@CurrentUser() user: User) {
     return this.webAuthnService.listCredentials(user.id);
   }
@@ -387,8 +409,12 @@ export class AuthController {
   @Public()
   @Post('login-alerts/:token/report')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Report an unrecognized sign-in and secure the account' })
-  @ApiOkResponse({ description: 'Sessions revoked and password reset started.' })
+  @ApiOperation({
+    summary: 'Report an unrecognized sign-in and secure the account',
+  })
+  @ApiOkResponse({
+    description: 'Sessions revoked and password reset started.',
+  })
   async reportUnrecognizedLogin(@Param('token') token: string) {
     return this.loginAlertsService.reportNotMe(token);
   }
@@ -431,7 +457,11 @@ export class AuthController {
     description: 'Missing or invalid bearer token.',
   })
   async enableTwoFactor(@CurrentUser() user: User, @Req() req: Request) {
-    return this.authService.enableTwoFactor(user.id, req.ip, req.headers['user-agent']);
+    return this.authService.enableTwoFactor(
+      user.id,
+      req.ip,
+      req.headers['user-agent'],
+    );
   }
 
   @AuthThrottle()
@@ -491,7 +521,12 @@ export class AuthController {
     @Body() dto: TwoFactorCodeDto,
     @Req() req: Request,
   ) {
-    return this.authService.verifyTwoFactor(user.id, dto, req?.ip, req?.headers?.['user-agent'] as string | undefined);
+    return this.authService.verifyTwoFactor(
+      user.id,
+      dto,
+      req?.ip,
+      req?.headers?.['user-agent'] as string | undefined,
+    );
   }
 
   @AuthThrottle()
@@ -554,7 +589,12 @@ export class AuthController {
     @Body() dto: DisableTwoFactorDto,
     @Req() req: Request,
   ) {
-    return this.authService.disableTwoFactor(user.id, dto, req?.ip, req?.headers?.['user-agent'] as string | undefined);
+    return this.authService.disableTwoFactor(
+      user.id,
+      dto,
+      req?.ip,
+      req?.headers?.['user-agent'] as string | undefined,
+    );
   }
 
   @Post('step-up')
@@ -595,7 +635,12 @@ export class AuthController {
     @Body() dto: StepUpDto,
     @Req() req: Request,
   ): Promise<StepUpConfirmationDto> {
-    return this.authService.stepUp(user.id, dto, req.ip, req.headers['user-agent']);
+    return this.authService.stepUp(
+      user.id,
+      dto,
+      req.ip,
+      req.headers['user-agent'],
+    );
   }
 
   @Post('2fa/backup-codes/regenerate')
@@ -752,12 +797,13 @@ export class AuthController {
 
   @AuthThrottle()
   @Public()
+  @UseGuards(CaptchaGuard)
   @Post('forgot-password')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Request password reset',
     description:
-      'Sends a password reset email with a time-limited token (1 hour). Returns 200 even if email does not exist to prevent user enumeration. Rate limited to 5 requests per 15 minutes.',
+      'Sends a password reset email with a time-limited token (1 hour). Returns 200 even if email does not exist to prevent user enumeration. Rate limited to 5 requests per 15 minutes. Requires CAPTCHA verification when enabled.',
   })
   @ApiBody({ type: ForgotPasswordDto })
   @ApiOkResponse({
@@ -779,17 +825,22 @@ export class AuthController {
     },
   })
   async forgotPassword(@Body() dto: ForgotPasswordDto, @Req() req: Request) {
-    return this.authService.forgotPassword(dto, req.ip, req.headers['user-agent']);
+    return this.authService.forgotPassword(
+      dto,
+      req.ip,
+      req.headers['user-agent'],
+    );
   }
 
   @AuthThrottle()
   @Public()
+  @UseGuards(CaptchaGuard)
   @Post('reset-password')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Reset password',
     description:
-      'Resets the password using a valid token from the reset email. Invalidates all existing refresh tokens. Rate limited to 5 requests per 15 minutes.',
+      'Resets the password using a valid token from the reset email. Invalidates all existing refresh tokens. Rate limited to 5 requests per 15 minutes. Requires CAPTCHA verification when enabled.',
   })
   @ApiBody({ type: ResetPasswordDto })
   @ApiOkResponse({
@@ -820,7 +871,11 @@ export class AuthController {
     },
   })
   async resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request) {
-    return this.authService.resetPassword(dto, req.ip, req.headers['user-agent']);
+    return this.authService.resetPassword(
+      dto,
+      req.ip,
+      req.headers['user-agent'],
+    );
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -873,8 +928,17 @@ export class AuthController {
       },
     },
   })
-  async unlockAccount(@Param('userId') userId: string, @CurrentUser() user: User, @Req() req: Request) {
-    return this.usersService.unlockAccount(userId, user.id, req.ip, req.headers['user-agent']);
+  async unlockAccount(
+    @Param('userId') userId: string,
+    @CurrentUser() user: User,
+    @Req() req: Request,
+  ) {
+    return this.usersService.unlockAccount(
+      userId,
+      user.id,
+      req.ip,
+      req.headers['user-agent'],
+    );
   }
 
   @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -883,7 +947,8 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'List all roles (Admin only)',
-    description: 'Returns all roles and their permissions. Requires manage_roles permission.',
+    description:
+      'Returns all roles and their permissions. Requires manage_roles permission.',
   })
   @ApiOkResponse({
     description: 'Roles returned successfully.',
@@ -901,7 +966,8 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Get a role by ID (Admin only)',
-    description: 'Returns a single role with its permissions. Requires manage_roles permission.',
+    description:
+      'Returns a single role with its permissions. Requires manage_roles permission.',
   })
   @ApiParam({ name: 'id', description: 'Role ID' })
   @ApiOkResponse({
@@ -924,7 +990,8 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Create a role (Admin only)',
-    description: 'Creates a new role with specified permissions. Requires manage_roles permission.',
+    description:
+      'Creates a new role with specified permissions. Requires manage_roles permission.',
   })
   @ApiBody({ type: CreateRoleDto })
   @ApiOkResponse({
@@ -943,7 +1010,8 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Update a role (Admin only)',
-    description: 'Updates an existing role with new name, permissions, and/or description. Requires manage_roles permission.',
+    description:
+      'Updates an existing role with new name, permissions, and/or description. Requires manage_roles permission.',
   })
   @ApiParam({ name: 'id', description: 'Role ID' })
   @ApiBody({ type: UpdateRoleDto })
@@ -970,7 +1038,8 @@ export class AuthController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Delete a role (Admin only)',
-    description: 'Deletes an existing role if no users currently have it assigned. Requires manage_roles permission.',
+    description:
+      'Deletes an existing role if no users currently have it assigned. Requires manage_roles permission.',
   })
   @ApiParam({ name: 'id', description: 'Role ID' })
   @ApiNoContentResponse({
@@ -1006,8 +1075,19 @@ export class AuthController {
   @ApiForbiddenResponse({
     description: 'Insufficient permissions.',
   })
-  async assignRole(@Param('id') userId: string, @Body() dto: AssignRoleDto, @CurrentUser() user: User, @Req() req: Request) {
-    return this.authService.assignRole(userId, dto.roleId, user.id, req.ip, req.headers['user-agent']);
+  async assignRole(
+    @Param('id') userId: string,
+    @Body() dto: AssignRoleDto,
+    @CurrentUser() user: User,
+    @Req() req: Request,
+  ) {
+    return this.authService.assignRole(
+      userId,
+      dto.roleId,
+      user.id,
+      req.ip,
+      req.headers['user-agent'],
+    );
   }
 
   @AuthThrottle()
@@ -1055,8 +1135,12 @@ export class AuthController {
       },
     },
   })
-  @ApiUnauthorizedResponse({ description: 'Google code exchange or ID token verification failed.' })
-  @ApiForbiddenResponse({ description: 'Email not verified or linking not confirmed.' })
+  @ApiUnauthorizedResponse({
+    description: 'Google code exchange or ID token verification failed.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Email not verified or linking not confirmed.',
+  })
   async googleCallback(@Body() dto: GoogleCallbackDto, @Req() req: Request) {
     return this.googleOidcService.handleCallback(
       dto.code,
@@ -1065,7 +1149,7 @@ export class AuthController {
       dto.redirectUri,
       dto.confirmLink,
       extractClientIp(req as never) ?? (req as unknown as { ip?: string }).ip,
-      (req.headers?.['user-agent'] as string | undefined),
+      req.headers?.['user-agent'] as string | undefined,
     );
   }
 
@@ -1076,8 +1160,16 @@ export class AuthController {
     description:
       'Returns a replay-protected SEP-10 challenge transaction for the given Stellar account, signed by the server. Sign it with the Stellar account to authenticate via POST /v1/auth/sep10/token.',
   })
-  @ApiQuery({ name: 'account', required: true, description: 'Stellar public key (G...)' })
-  @ApiQuery({ name: 'homeDomain', required: false, description: 'Optional home domain override' })
+  @ApiQuery({
+    name: 'account',
+    required: true,
+    description: 'Stellar public key (G...)',
+  })
+  @ApiQuery({
+    name: 'homeDomain',
+    required: false,
+    description: 'Optional home domain override',
+  })
   @ApiOkResponse({
     description: 'SEP-10 challenge transaction (base64 XDR).',
     schema: {
@@ -1089,11 +1181,18 @@ export class AuthController {
       },
     },
   })
-  @ApiBadRequestResponse({ description: 'Invalid Stellar account or SEP-10 not configured.' })
-  async sep10Challenge(@Query('account') account: string, @Query('homeDomain') homeDomain?: string) {
+  @ApiBadRequestResponse({
+    description: 'Invalid Stellar account or SEP-10 not configured.',
+  })
+  async sep10Challenge(
+    @Query('account') account: string,
+    @Query('homeDomain') homeDomain?: string,
+  ) {
     const dto: Sep10ChallengeDto = { account, homeDomain };
     if (!/^G[A-Z2-7]{55}$/.test(dto.account)) {
-      throw new BadRequestException('account must be a valid Stellar public key (G...)');
+      throw new BadRequestException(
+        'account must be a valid Stellar public key (G...)',
+      );
     }
     return this.sep10Service.buildChallenge(dto.account, dto.homeDomain);
   }
@@ -1118,12 +1217,14 @@ export class AuthController {
       },
     },
   })
-  @ApiUnauthorizedResponse({ description: 'Challenge verification failed or challenge already used.' })
+  @ApiUnauthorizedResponse({
+    description: 'Challenge verification failed or challenge already used.',
+  })
   async sep10Token(@Body() dto: Sep10TokenDto, @Req() req: Request) {
     return this.sep10Service.verifyChallengeAndLogin(
       dto.transaction,
       extractClientIp(req as never) ?? (req as unknown as { ip?: string }).ip,
-      (req.headers?.['user-agent'] as string | undefined),
+      req.headers?.['user-agent'] as string | undefined,
     );
   }
 }
