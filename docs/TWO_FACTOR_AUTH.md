@@ -441,3 +441,86 @@ Members without TOTP or a registered passkey receive 403 with code two_factor_se
 Passkeys count as a second factor. Users cannot remove their last factor while any team requires 2FA. SAML authentication does not replace local enrollment. API keys remain server-to-server credentials and are not subject to interactive enrollment.
 
 Schema: migration 1795300000000-AddMerchantSecurityPolicies. Coverage: merchant-security.service.spec.ts and test/merchant-security.e2e-spec.ts. Tests and migrations were not run during the edit-only implementation.
+
+### Disable trusted devices for a team
+
+PATCH /v1/merchants/me/settings with { "allowTrustedDevices": false }, usually together with { "require2fa": true }, so the owner and every team member must enter a second factor on every login. The default is true. While disabled, `trustDevice` on login is ignored and devices trusted earlier stop skipping 2FA immediately. Setting it back to true makes still-valid devices work again. See [Trusted devices](#trusted-devices-skip-2fa-for-30-days).
+
+## Trusted devices (skip 2FA for 30 days)
+
+People who sign in from the same laptop every day can choose "Trust this device" when they complete 2FA. That browser then skips the second factor for 30 days. The password is still required, and lockout and every other login check still apply.
+
+### Trusting a device
+
+Send `trustDevice: true` with the second-step login request (TOTP or backup code):
+
+```bash
+curl -i -X POST http://localhost:3000/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"jane.doe@example.com","password":"P@ssw0rd!","twoFactorCode":"123456","trustDevice":true}'
+# HTTP/1.1 200 OK
+# Set-Cookie: fp_trusted_device=<token>.<signature>; Path=/v1/auth; Expires=...; HttpOnly; Secure; SameSite=Strict
+```
+
+- The cookie is `httpOnly` (JavaScript cannot read it), scoped to `/v1/auth`, `Secure` in production and `SameSite=Strict` by default. Browsers send it automatically on later logins. Clients using `fetch` from another origin must send `credentials: 'include'`. In that case set `TRUSTED_DEVICE_COOKIE_SAMESITE=none` and enable `CORS_ALLOW_CREDENTIALS`.
+- The cookie value is a random 256-bit token plus an HMAC-SHA256 signature (`TRUSTED_DEVICE_SECRET`, falling back to `JWT_SECRET`). Only a SHA-256 hash of the token is stored in `trusted_devices`. The token never appears in a response body or in logs.
+- An invalid 2FA code never trusts the device. If the merchant disabled trusted devices, `trustDevice` is ignored and login completes normally without a cookie.
+
+### Logging in from a trusted device
+
+```bash
+curl -X POST http://localhost:3000/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -b "fp_trusted_device=<token>.<signature>" \
+  -d '{"email":"jane.doe@example.com","password":"P@ssw0rd!"}'
+# → 200 {"access_token":"...","refresh_token":"...","user":{...}} (no 202 2fa_required)
+```
+
+The cookie is honoured only if its signature is valid, it belongs to the user, it has not expired, it matches the user's current credentials, and no merchant the user belongs to has disabled trusted devices. Otherwise the normal `202 2fa_required` response is returned. Each skip is audit-logged as `auth.login.trusted_device`, and each newly trusted device as `auth.trusted_device.created`.
+
+### Managing trusted devices
+
+| Method | Endpoint | Result |
+| --- | --- | --- |
+| GET | `/v1/auth/trusted-devices` | Devices that still skip 2FA, newest first. `current: true` marks the device making the request. |
+| DELETE | `/v1/auth/trusted-devices/:id` | Revoke one device (`204`). Clears the cookie if it is the current device. Returns `404` for another user's device. |
+| DELETE | `/v1/auth/trusted-devices` | Revoke every device (`204`) and clear the cookie on this one. |
+
+```json
+[
+  {
+    "id": "5b0a3c1e-2f4d-4e8a-9b7c-1d2e3f4a5b6c",
+    "label": "Chrome on macOS",
+    "ipAddress": "203.0.113.7",
+    "createdAt": "2026-12-01T09:00:00.000Z",
+    "lastUsedAt": "2026-12-21T08:30:00.000Z",
+    "expiresAt": "2026-12-31T09:00:00.000Z",
+    "current": true
+  }
+]
+```
+
+### Automatic revocation
+
+Each trusted device stores a security stamp: an HMAC over the user's password hash and 2FA settings at the time it was trusted. A device stops working as soon as the stamp no longer matches, so trust is revoked on:
+
+- **Password change**: `POST /v1/users/me/password`, password reset, or any admin reset.
+- **2FA reset**: disabling 2FA, or re-enrolling a new authenticator through `/2fa/enable` + `/2fa/verify`.
+- **Expiry**: 30 days after the device was trusted. The period does not slide; trust again after it ends.
+
+Password reset, 2FA disable and 2FA re-enrolment also delete the rows. Stale rows found during login or listing are deleted too.
+
+### Schema
+
+```sql
+trusted_devices (
+  id uuid PK, userId uuid → users(id) ON DELETE CASCADE,
+  tokenHash varchar(64) UNIQUE,   -- SHA-256 of the cookie token
+  securityStamp varchar(64),      -- HMAC of password hash + 2FA state
+  label varchar(255), ipAddress varchar(64),
+  expiresAt timestamptz, lastUsedAt timestamptz, createdAt timestamptz
+)
+merchant_settings.allowTrustedDevices boolean NOT NULL DEFAULT true
+```
+
+Migration: `1795600000001-CreateTrustedDevices`; `npm run migrate:revert` drops the table and column. Unit coverage: `trusted-devices.service.spec.ts` and `auth-trusted-devices.spec.ts`. HTTP coverage: `test/trusted-devices.e2e-spec.ts`.

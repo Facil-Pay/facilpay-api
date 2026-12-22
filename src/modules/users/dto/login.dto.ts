@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsEmail,
   IsString,
   IsNotEmpty,
@@ -54,4 +55,13 @@ export class LoginDto {
     maxLength: 128,
   })
   deviceId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  @ApiPropertyOptional({
+    description:
+      'Send with twoFactorCode to trust this browser: on success a signed, httpOnly `fp_trusted_device` cookie is set and later logins from it skip 2FA for 30 days. Ignored when the merchant has disabled trusted devices.',
+    example: true,
+  })
+  trustDevice?: boolean;
 }
