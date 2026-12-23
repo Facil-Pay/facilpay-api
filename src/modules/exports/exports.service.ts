@@ -5,6 +5,7 @@ import { Queue, Worker, Job } from 'bullmq';
 import { createReadStream } from 'fs';
 import { Injectable, Logger, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ReplicaService } from '../database/replica.service';
 
 export type ExportType =
   | 'payments'
@@ -153,12 +154,27 @@ export interface ExportsSource {
 }
 
 export class DatabaseExportsSource implements ExportsSource {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly replicaService?: ReplicaService,
+  ) {}
+
+  private async replicaQuery<T = any>(sql: string, params?: any[]): Promise<T[]> {
+    if (this.replicaService) {
+      const runner = await this.replicaService.createReplicaQueryRunner();
+      try {
+        return await runner.query(sql, params);
+      } finally {
+        await runner.release();
+      }
+    }
+    return this.dataSource.query(sql, params);
+  }
 
   async getAccountMappings(
     merchantId: string,
   ): Promise<AccountingAccountMappings | null> {
-    const rows = await this.dataSource.query(
+    const rows = await this.replicaQuery(
       'SELECT "mappings" FROM "merchant_account_mappings" WHERE "merchantId" = $1',
       [merchantId],
     );
@@ -265,7 +281,7 @@ export class DatabaseExportsSource implements ExportsSource {
                   LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
     let offset = 0;
     while (true) {
-      const rows: Record<string, unknown>[] = await this.dataSource.query(sql, [...params, batchSize, offset]);
+      const rows: Record<string, unknown>[] = await this.replicaQuery(sql, [...params, batchSize, offset]);
       if (rows.length === 0) return;
       yield rows;
       offset += rows.length;
@@ -328,7 +344,7 @@ export class DatabaseExportsSource implements ExportsSource {
                     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
     let offset = 0;
     while (true) {
-      const rows: Record<string, unknown>[] = await this.dataSource.query(sql, [
+      const rows: Record<string, unknown>[] = await this.replicaQuery(sql, [
         ...params,
         batchSize,
         offset,
@@ -1033,7 +1049,7 @@ export class ExportsService {
                   LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
     let offset = 0;
     while (true) {
-      const rows: Record<string, unknown>[] = await this.dataSource.query(sql, [...params, batchSize, offset]);
+      const rows: Record<string, unknown>[] = await this.replicaQuery(sql, [...params, batchSize, offset]);
       if (rows.length === 0) return;
       yield rows;
       offset += rows.length;
@@ -1096,7 +1112,7 @@ export class ExportsService {
                     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
     let offset = 0;
     while (true) {
-      const rows: Record<string, unknown>[] = await this.dataSource.query(sql, [
+      const rows: Record<string, unknown>[] = await this.replicaQuery(sql, [
         ...params,
         batchSize,
         offset,
@@ -1817,3 +1833,5 @@ export class ExportsService {
   }
 
 }
+
+

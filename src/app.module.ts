@@ -32,6 +32,8 @@ import { SessionsModule } from './modules/sessions/sessions.module';
 import { CheckoutSessionsModule } from './modules/checkout-sessions/checkout-sessions.module';
 import { SecurityHeadersMiddleware } from './common/middleware/security-headers.middleware';
 import { ETagInterceptor } from './common/interceptors/etag.interceptor';
+import { HttpCacheInterceptor } from './common/interceptors/http-cache.interceptor';
+import { CacheModule } from './modules/cache/cache.module';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { EventsModule } from './modules/events/events.module';
 import { ReportsModule } from './modules/reports/reports.module';
@@ -47,6 +49,7 @@ import { AnchorsModule } from './modules/anchors/anchors.module';
 import { ExportsModule } from './modules/exports/exports.module';
 
 import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
+import { CronLockModule } from './modules/cron-lock/cron-lock.module';
 
 @Module({
   imports: [
@@ -64,9 +67,11 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     }),
     ThrottlerConfigModule,
     LoggerModule,
+    CacheModule,
     CorsModule,
     MetricsModule,
     MaintenanceModule,
+    CronLockModule,
     DatabaseModule,
     HealthModule,
     UsersModule,
@@ -99,6 +104,10 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
   controllers: [AppController],
   providers: [
     AppService,
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: HttpCacheInterceptor,
+    },
     {
       provide: APP_INTERCEPTOR,
       useClass: ETagInterceptor,

@@ -43,6 +43,7 @@ import {
   DEFAULT_LOCALE,
   resolveLocaleFromAcceptLanguage,
 } from '../notifications/i18n/locale';
+import { HttpCache } from '../../common/decorators/http-cache.decorator';
 
 @ApiTags('payment-links')
 @Controller('v1/payment-links')
@@ -148,6 +149,7 @@ export class PaymentLinksController {
 
   @Public()
   @Get(':tokenOrSlug')
+  @HttpCache(30, 'payment-links')
   @ApiOperation({
     summary: 'Retrieve a payment link by token or slug',
     description: 'Public endpoint — no authentication required. Increments view count on each call. Accepts token or slug. UTM/referral query parameters are recorded against the view for source attribution.',

@@ -19,6 +19,7 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { AuthModule } from '../auth/auth.module';
 import { PayoutDestinationsController } from './payout-destinations.controller';
 import { Refund } from '../payments/refund.entity';
+import { CronLockModule } from '../cron-lock/cron-lock.module';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { Refund } from '../payments/refund.entity';
     AuthModule,
     StellarModule,
     AuditLogsModule,
+    CronLockModule,
     ScheduleModule.forRoot(),
     TypeOrmModule.forFeature([
       Settlement,

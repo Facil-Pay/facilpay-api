@@ -1,6 +1,6 @@
 import { MerchantSettings } from './entities/merchant-settings.entity';
 import { UpdateSettingsDto } from './dto/update-settings.dto';
-import { Injectable, BadRequestException, ConflictException } from '@nestjs/common';
+import { Injectable, BadRequestException, ConflictException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { promises as dnsPromises } from 'dns';
@@ -18,6 +18,9 @@ import { IpAllowlistBlockedException } from './ip-allowlist-blocked.exception';
 import { isIpAllowed } from './ip-utils';
 import { AuditLogsService, RecordAuditLogParams } from '../audit-logs/audit-logs.service';
 import { ActorType } from '../audit-logs/audit-log.entity';
+import { MerchantBranding } from './entities/merchant-branding.entity';
+import { UpdateBrandingDto } from './dto/update-branding.dto';
+import { CacheService } from '../../modules/cache/cache.service';
 
 @Injectable()
 export class MerchantsService {
@@ -38,11 +41,13 @@ export class MerchantsService {
     private readonly settingsRepo: Repository<MerchantSettings>,
     @InjectRepository(MerchantDomain)
     private readonly domainRepo: Repository<MerchantDomain>,
+    @InjectRepository(MerchantBranding)
+    private readonly brandingRepo: Repository<MerchantBranding>,
+    @Optional() private readonly cacheService?: CacheService,
   ) {}
 
   private readonly defaultHostedHost = process.env.DEFAULT_HOSTED_CHECKOUT_HOST || 'pay.stellarpay.io';
   private readonly domainTxtPrefix = '_stellarpay-verification';
-=======
 
   async getSettings(merchantId: string): Promise<MerchantSettings | null> {
     return this.settingsRepo.findOneBy({ merchantId });
@@ -381,5 +386,21 @@ export class MerchantsService {
       status: saved.status,
       requiresReReview: saved.requiresReReview,
     };
+  }
+
+  async getBranding(merchantId: string): Promise<MerchantBranding | null> {
+    return this.brandingRepo.findOneBy({ merchantId });
+  }
+
+  async upsertBranding(merchantId: string, dto: UpdateBrandingDto): Promise<MerchantBranding> {
+    let branding = await this.brandingRepo.findOneBy({ merchantId });
+    if (!branding) {
+      branding = this.brandingRepo.create({ merchantId });
+    }
+    Object.assign(branding, dto);
+    const saved = await this.brandingRepo.save(branding);
+    // Invalidate cached branding responses for this merchant.
+    await this.cacheService?.delByPattern('http:branding:*');
+    return saved;
   }
 }

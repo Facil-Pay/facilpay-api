@@ -14,16 +14,27 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { MerchantLimit } from './entities/merchant-limit.entity';
 import { MerchantLimitsService } from './merchant-limits.service';
 import { Payment } from '../payments/payment.entity';
+import { MerchantBranding } from './entities/merchant-branding.entity';
+import { MerchantDomain } from './entities/merchant-domain.entity';
 
 @Module({
   imports: [
     ConfigModule,
     MerchantSecurityModule,
-    TypeOrmModule.forFeature([MerchantGeoRestriction, MerchantIpAllowlist, MerchantOnboarding, MerchantLimit, Payment, MerchantSettings]),
+    TypeOrmModule.forFeature([
+      MerchantGeoRestriction,
+      MerchantIpAllowlist,
+      MerchantOnboarding,
+      MerchantLimit,
+      Payment,
+      MerchantSettings,
+      MerchantBranding,
+      MerchantDomain,
+    ]),
     AuditLogsModule,
   ],
   controllers: [MerchantsController],
   providers: [MerchantsService, GeoLookupService, MerchantLimitsService],
   exports: [MerchantsService, GeoLookupService, MerchantLimitsService],
 })
-export class MerchantsModule { }
+export class MerchantsModule {}

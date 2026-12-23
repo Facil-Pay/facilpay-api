@@ -298,7 +298,83 @@ Store secrets in a secret manager. Keep the same values on every replica.
 
 ---
 
-## 8. Scaling
+## 8. Singleton cron jobs
+
+FacilPay API uses a Redis-based leader lock to prevent duplicate cron execution
+when several replicas are running. The mechanism is built into
+`src/modules/cron-lock/` and replaces the plain `@Cron` decorator on every
+scheduled job with `@SingletonCron`.
+
+### How it works
+
+When a `@SingletonCron`-decorated method fires on a replica, it first attempts
+to set a Redis key with SET NX PX before executing the job body:
+
+```
+SET cron:lock:<jobName> 1 NX PX 55000
+```
+
+- **NX** means the key is only written when it does not already exist. This is
+  an atomic operation — no Lua script or Redlock library is needed for a
+  single-Redis-node deployment.
+- **PX 55000** sets a 55-second TTL. If the holder crashes before it can delete
+  the key, the lock expires before the next 60-second (or longer) tick, so the
+  job is never permanently blocked.
+- The replica that gets `OK` back runs the job and deletes the key in a
+  `finally` block so the lock is released as soon as work finishes.
+- Every other replica receives `null` and returns immediately without running
+  the job body.
+
+### Covered jobs
+
+| Job | Class | Redis key |
+| --- | --- | --- |
+| Data retention (02:00 UTC daily) | `MaintenanceScheduler` | `cron:lock:dataRetention` |
+| Daily settlements (00:00 UTC) | `SettlementsService` | `cron:lock:runDailySettlements` |
+| Weekly settlements (00:00 UTC Sunday) | `SettlementsService` | `cron:lock:runWeeklySettlements` |
+| Monthly settlements (00:00 UTC 1st) | `SettlementsService` | `cron:lock:runMonthlySettlements` |
+| Release matured reserves (01:00 UTC daily) | `SettlementsService` | `cron:lock:releaseMaturedReserves` |
+
+### Infrastructure requirements
+
+The lock uses the same Redis instance as BullMQ (`REDIS_HOST` / `REDIS_PORT`).
+No additional configuration is needed. Redis 7 (already required) supports SET
+NX PX natively.
+
+### Adding a new singleton job
+
+1. Import `CronLockModule` in your feature module.
+2. Inject `CronLockService` as `readonly cronLockService` in your scheduler class.
+3. Replace `@Cron(expr, opts)` with `@SingletonCron(expr, opts)`.
+
+```ts
+import { Injectable } from '@nestjs/common';
+import { CronExpression } from '@nestjs/schedule';
+import { CronLockService } from '../cron-lock/cron-lock.service';
+import { SingletonCron } from '../cron-lock/singleton-cron.decorator';
+
+@Injectable()
+export class MyScheduler {
+  constructor(readonly cronLockService: CronLockService) {}
+
+  @SingletonCron(CronExpression.EVERY_MINUTE, { name: 'myJob' })
+  async myJob() {
+    // runs on exactly one replica per tick
+  }
+}
+```
+
+### Limitations
+
+- Designed for a **single Redis node**. If you need lock safety across a Redis
+  Cluster or Sentinel failover, consider adopting Redlock (the
+  `redlock` npm package) as a drop-in replacement inside `CronLockService`.
+- The 55-second TTL is a safety net, not a timeout. Long-running jobs should
+  either call `acquireLock` with a larger TTL or refresh the lock periodically.
+
+---
+
+## 9. Scaling
 
 The application runs three things in one process:
 
@@ -349,3 +425,40 @@ curl -X POST http://localhost:3000/v1/auth/login \
 ```
 
 Use placeholder keys only. Never put real secrets in scripts or logs.
+---
+
+## Singleton Cron Jobs
+
+When running multiple app instances, every instance would previously fire each `@Cron` job on every tick, causing duplicate settlement runs, duplicate retention jobs, etc.
+
+`@SingletonCron` replaces `@Cron` and uses a Redis `SET NX PX` lock to ensure only one instance executes each job per tick.
+
+**How it works**
+
+1. At the cron tick, the winning instance calls `SET cron:lock:<jobName> 1 NX PX 55000`.
+2. If the key already exists (another instance won), the job is skipped silently.
+3. When the job finishes, the lock is released with `DEL`. If the instance crashes, the 55 s TTL ensures the lock expires before the next tick (most cron intervals are >= 1 minute).
+
+**Jobs protected by SingletonCron**
+
+- `dataRetention` (daily at 02:00 UTC)
+- `runDailySettlements` (daily at midnight UTC)
+- `runWeeklySettlements` (Sundays at midnight UTC)
+- `runMonthlySettlements` (1st of month at midnight UTC)
+- `releaseMaturedReserves` (daily at 01:00 UTC)
+
+---
+
+## Read Replica
+
+Set `DATABASE_REPLICA_URL=postgresql://user:pass@replica-host:5432/facilpay` to enable a read replica.
+
+When set:
+
+- TypeORM configures replication automatically; writes go to `master`, reads to `slave`'s.
+- Analytics, exports, and reports use `ReplicaService.createReplicaQueryRunner()` to route heavy SELECTs to the replica.
+- If replica lag exceeds `DATABASE_REPLICA_LAG_THRESHOLD_S` (default 30 s), queries fall back to the primary.
+- The health endpoint at `GET /v1/health` reports `services.replica.status` and `services.replica.lagSeconds`.
+
+When `DATABASE_REPLICA_URL` is not set, the app behaves exactly as before - no breaking change.
+

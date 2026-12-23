@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { MerchantSettings } from '../merchants/entities/merchant-settings.entity';
 import { PaymentStatus } from '../payments/payment.entity';
+import { ReplicaService } from '../database/replica.service';
 import {
   AnalyticsGroupBy,
   AnalyticsInterval,
@@ -117,9 +118,23 @@ export class AnalyticsService {
 
   constructor(
     private readonly dataSource: DataSource,
+    private readonly replicaService: ReplicaService,
     @InjectRepository(MerchantSettings)
     private readonly settingsRepo: Repository<MerchantSettings>,
   ) {}
+
+  /**
+   * Executes a read-only SQL query on the replica when available and healthy,
+   * falling back to the primary otherwise.
+   */
+  private async replicaQuery<T = any>(sql: string, params?: unknown[]): Promise<T[]> {
+    const runner = await this.replicaService.createReplicaQueryRunner();
+    try {
+      return await runner.query(sql, params);
+    } finally {
+      await runner.release();
+    }
+  }
 
   async getPaymentAnalytics(
     merchantId: string,
@@ -181,7 +196,7 @@ export class AnalyticsService {
     const keyFormat = `'YYYY-MM-DD"T"HH24:MI:SS'`;
     const localBucket = (column: string) =>
       `date_trunc($2, ${column} AT TIME ZONE 'UTC' AT TIME ZONE $3)`;
-    const bucketRows: { key: string; start: Date }[] = await this.dataSource.query(
+    const bucketRows: { key: string; start: Date }[] = await this.replicaQuery(
       `SELECT to_char(gs, ${keyFormat}) AS key, (gs AT TIME ZONE $2) AS start
          FROM generate_series(
                 date_trunc($1, $3::timestamptz AT TIME ZONE $2),
@@ -198,7 +213,7 @@ export class AnalyticsService {
     const paymentCurrencyFilter = currency ? 'AND p."currency" = $7' : '';
     const eventCurrencyFilter = currency ? 'AND p."currency" = $6' : '';
     const [paymentRows, refundRows, disputeRows] = await Promise.all([
-      this.dataSource.query(
+      this.replicaQuery(
         `SELECT to_char(${localBucket('p."createdAt"')}, ${keyFormat}) AS key,
                 COUNT(*)::int AS count
            FROM "payments" p
@@ -210,7 +225,7 @@ export class AnalyticsService {
           GROUP BY 1`,
         paymentParams,
       ),
-      this.dataSource.query(
+      this.replicaQuery(
         `SELECT to_char(${localBucket('r."createdAt"')}, ${keyFormat}) AS key,
                 COUNT(DISTINCT r."paymentId")::int AS count,
                 COALESCE(SUM(r."amount"), 0)::text AS amount
@@ -223,7 +238,7 @@ export class AnalyticsService {
           GROUP BY 1`,
         eventParams,
       ),
-      this.dataSource.query(
+      this.replicaQuery(
         `SELECT to_char(${localBucket('d."createdAt"')}, ${keyFormat}) AS key,
                 COUNT(DISTINCT d."paymentId")::int AS count,
                 COALESCE(SUM(d."disputedAmount"), 0)::text AS amount
@@ -304,7 +319,7 @@ export class AnalyticsService {
     const eventCurrencyFilter = currency ? 'AND p."currency" = $4' : '';
 
     const [eventRows, revenueRows]: Array<Array<Record<string, string>>> = await Promise.all([
-      this.dataSource.query(
+      this.replicaQuery(
         `SELECT COALESCE(NULLIF(BTRIM(e."utmSource"), ''), 'direct') AS source,
                 COUNT(*) FILTER (WHERE e."eventType" = 'view')::int AS views,
                 COUNT(*) FILTER (WHERE e."eventType" = 'completion')::int AS completions
@@ -318,7 +333,7 @@ export class AnalyticsService {
           GROUP BY 1`,
         eventParams,
       ),
-      this.dataSource.query(
+      this.replicaQuery(
         `SELECT COALESCE(NULLIF(BTRIM(e."utmSource"), ''), 'direct') AS source,
                 COALESCE(SUM(p."amount"), 0)::text AS revenue
            FROM "payment_link_events" e
@@ -390,7 +405,7 @@ export class AnalyticsService {
     const keyFormat = `'YYYY-MM-DD"T"HH24:MI:SS'`;
 
     // Stepping in local wall-clock time yields 23h/25h days across DST.
-    const bucketRows: { key: string; start: Date }[] = await this.dataSource.query(
+    const bucketRows: { key: string; start: Date }[] = await this.replicaQuery(
       `SELECT to_char(gs, ${keyFormat}) AS key, (gs AT TIME ZONE $2) AS start
          FROM generate_series(
                 date_trunc($1, $3::timestamptz AT TIME ZONE $2),
@@ -406,7 +421,7 @@ export class AnalyticsService {
     const paymentParams = [...baseParams, SUCCESS_STATUSES, UNSETTLED_STATUSES];
     if (currency) paymentParams.push(currency);
 
-    const paymentRows: Array<Record<string, string>> = await this.dataSource.query(
+    const paymentRows: Array<Record<string, string>> = await this.replicaQuery(
       `SELECT to_char(${localBucket('p."createdAt"')}, ${keyFormat}) AS key,
               ${groupExpr} AS grp,
               COUNT(*) FILTER (WHERE p."status" <> ALL($7))::int AS count,
@@ -423,7 +438,7 @@ export class AnalyticsService {
     );
 
     // Refunds are bucketed by when they happened, not when the payment was made.
-    const refundRows: Array<Record<string, string>> = await this.dataSource.query(
+    const refundRows: Array<Record<string, string>> = await this.replicaQuery(
       `SELECT to_char(${localBucket('r."createdAt"')}, ${keyFormat}) AS key,
               ${groupExpr} AS grp,
               COALESCE(SUM(r."amount"), 0)::text AS refunds

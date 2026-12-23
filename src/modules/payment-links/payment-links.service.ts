@@ -5,6 +5,7 @@ import {
   GoneException,
   BadRequestException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -28,6 +29,7 @@ import { AppLogger } from '../logger/logger.service';
 import type { Logger } from 'pino';
 import { UsersService } from '../users/users.service';
 import { MerchantsService } from '../merchants/merchants.service';
+import { CacheService } from '../../modules/cache/cache.service';
 
 export interface UtmParams {
   utmSource?: string | null;
@@ -104,6 +106,7 @@ export class PaymentLinksService {
     appLogger: AppLogger,
     private readonly usersService: UsersService,
     private readonly merchantsService: MerchantsService,
+    @Optional() private readonly cacheService?: CacheService,
   ) {
     this.logger = appLogger.child({ module: PaymentLinksService.name });
   }
@@ -241,8 +244,9 @@ export class PaymentLinksService {
       maxCompletions: dto.maxCompletions ?? null,
       locale: this.resolveLinkLocale(dto.locale),
     });
-    return this.repo.save(link);
-  }
+    const saved = await this.repo.save(link);
+    await this.cacheService?.delByPattern('http:payment-links:*');
+    return saved;
 
   async duplicate(
     id: string,
@@ -363,6 +367,7 @@ export class PaymentLinksService {
     if (link.merchantId !== merchantId) throw new ForbiddenException();
     link.isActive = false;
     await this.repo.save(link);
+    await this.cacheService?.delByPattern('http:payment-links:*');
   }
 
   /**
@@ -465,8 +470,9 @@ export class PaymentLinksService {
       link.customFields = dto.customFields as CustomField[];
     }
 
-    return this.repo.save(link);
-  }
+    const saved = await this.repo.save(link);
+    await this.cacheService?.delByPattern('http:payment-links:*');
+    return saved;
 
   async getResolvedSuccessUrl(paymentLinkId: string, paymentId: string): Promise<string | null> {
     const link = await this.repo.findOneBy({ id: paymentLinkId });

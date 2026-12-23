@@ -11,7 +11,9 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { createHash, randomBytes } from 'crypto';
 import { LedgerAccount, LedgerReferenceType } from '../ledger/ledger-entry.entity';
 import { appendLedgerTransaction } from '../ledger/ledger-transaction';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
+import { CronLockService } from '../cron-lock/cron-lock.service';
+import { SingletonCron } from '../cron-lock/singleton-cron.decorator';
 import { ConfigService } from '@nestjs/config';
 import { Settlement } from './entities/settlement.entity';
 import { SettlementAdjustment } from './entities/settlement-adjustment.entity';
@@ -69,6 +71,7 @@ export class SettlementsService {
     private readonly authService: AuthService,
     private readonly stellarService: StellarService,
     private readonly auditLogsService: AuditLogsService,
+    readonly cronLockService: CronLockService,
   ) {
     this.settleOnGross =
       String(
@@ -468,17 +471,17 @@ export class SettlementsService {
     };
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { timeZone: 'UTC' })
+  @SingletonCron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { timeZone: 'UTC' })
   async runDailySettlements(): Promise<void> {
     await this.processSettlementsForSchedule(SettlementSchedule.DAILY);
   }
 
-  @Cron('0 0 * * 0', { timeZone: 'UTC' })
+  @SingletonCron('0 0 * * 0', { timeZone: 'UTC' })
   async runWeeklySettlements(): Promise<void> {
     await this.processSettlementsForSchedule(SettlementSchedule.WEEKLY);
   }
 
-  @Cron('0 0 1 * *', { timeZone: 'UTC' })
+  @SingletonCron('0 0 1 * *', { timeZone: 'UTC' })
   async runMonthlySettlements(): Promise<void> {
     await this.processSettlementsForSchedule(SettlementSchedule.MONTHLY);
   }
@@ -486,7 +489,7 @@ export class SettlementsService {
   /**
    * Daily job to release matured reserves
    */
-  @Cron(CronExpression.EVERY_DAY_AT_1AM)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_1AM)
   async releaseMaturedReserves(): Promise<void> {
     this.logger.log('Starting reserve release job...');
 
@@ -720,6 +723,35 @@ export class SettlementsService {
       // Mark settlement as completed
       savedSettlement.status = SettlementStatus.COMPLETED;
       await queryRunner.manager.save(savedSettlement);
+
+      // Write outbox entries atomically within the transaction so that webhook
+      // delivery is guaranteed even if the process crashes after commit.
+      await this.eventsService.emitInTransaction(
+        queryRunner.manager,
+        savedSettlement.merchantId,
+        'settlement.created',
+        {
+          settlementId: savedSettlement.id,
+          amount: String(savedSettlement.totalAmount),
+          currency: savedSettlement.currency,
+          paymentCount: completedPayments.length,
+          stellarTransactionHash: savedSettlement.stellarTransactionHash,
+          failureReason: null,
+        },
+      );
+      await this.eventsService.emitInTransaction(
+        queryRunner.manager,
+        savedSettlement.merchantId,
+        'settlement.completed',
+        {
+          settlementId: savedSettlement.id,
+          amount: String(savedSettlement.totalAmount),
+          currency: savedSettlement.currency,
+          paymentCount: completedPayments.length,
+          stellarTransactionHash: savedSettlement.stellarTransactionHash,
+          failureReason: null,
+        },
+      );
 
       await queryRunner.commitTransaction();
 
