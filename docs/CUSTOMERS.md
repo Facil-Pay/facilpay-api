@@ -544,6 +544,239 @@ Migration: TBD. The `tags` column and its GIN index are added by `AddTagsToCusto
 
 ---
 
+## Customer Segments
+
+Customer segments are saved, rule-based groups of customers. Unlike `tags`, which
+are applied manually, segment membership is computed from customer and payment
+data every time it is requested, so a segment such as "spent over 500 USD in the
+last 90 days" stays up to date without any background job.
+
+Segments are **merchant-scoped**: a merchant can only read, update, or delete
+their own segments, and membership only ever includes that merchant's active
+(non-deleted) customers.
+
+### Segment Object
+
+```json
+{
+  "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "merchantId": "3d813cbb-47fb-4ba1-8eae-6e8cd7f4b126",
+  "name": "High spenders",
+  "description": "Spent over 500 USD in the last 90 days",
+  "rules": {
+    "match": "all",
+    "conditions": [
+      { "field": "total_spend", "operator": "gte", "value": 50000, "currency": "USD", "windowDays": 90 },
+      { "field": "payment_count", "operator": "gte", "value": 2, "windowDays": 90 }
+    ]
+  },
+  "createdAt": "2026-10-17T10:00:00.000Z",
+  "updatedAt": "2026-10-17T10:00:00.000Z"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | UUID | Segment identifier |
+| `merchantId` | UUID | Owner merchant identifier |
+| `name` | String | Segment name (unique per merchant, case-insensitive) |
+| `description` | String | Optional free-text description (nullable) |
+| `rules` | Object | Rule set (see below) |
+| `createdAt` | Timestamp | Creation timestamp |
+| `updatedAt` | Timestamp | Last update timestamp |
+
+### Rule Set
+
+```json
+{
+  "match": "all",
+  "conditions": [
+    { "field": "total_spend", "operator": "gte", "value": 50000, "currency": "USD", "windowDays": 90 }
+  ]
+}
+```
+
+- `match` — `"all"` (AND, default) or `"any"` (OR). Conditions are combined with this operator.
+- `conditions` — 1 to 20 conditions. Each condition has a `field`, an `operator`, and a `value`.
+
+Rules are validated against an allowlist of fields and operators. Unknown fields,
+unsupported operators, or values of the wrong type are rejected with `400 Bad Request`.
+
+**Allowlisted fields:**
+
+| Field | Value type | Description |
+|-------|------------|-------------|
+| `total_spend` | Integer (minor units) | Sum of completed payments for the customer. Requires `currency`; optional `windowDays`. |
+| `payment_count` | Integer | Number of completed payments for the customer. Optional `windowDays`. |
+| `tags` | String[] | Customer tags. |
+| `country` | String | Customer country (ISO 3166-1 alpha-2, case-insensitive). |
+| `last_payment_at` | ISO 8601 timestamp | Timestamp of the customer's most recent completed payment. |
+
+`windowDays` (optional, integer 1–3650) restricts `total_spend`, `payment_count`, and
+`last_payment_at` to payments created within the last N days.
+
+**Allowlisted operators:**
+
+| Operator | Applies to | Meaning |
+|----------|------------|---------|
+| `eq` | all fields | Equals |
+| `neq` | all fields | Not equals |
+| `gt`, `gte`, `lt`, `lte` | `total_spend`, `payment_count`, `last_payment_at` | Numeric / timestamp comparison |
+| `in` | `tags`, `country` | Value is in the provided list |
+| `not_in` | `tags`, `country` | Value is not in the provided list |
+| `contains` | `tags` | Customer carries the tag (case-insensitive) |
+| `exists` | `last_payment_at` | Customer has (or has not) made a payment |
+
+### Membership is computed by SQL
+
+Membership is never evaluated in application memory. The rule set is compiled into a
+parameterised SQL `WHERE` clause over the `customers` table with `LEFT JOIN` aggregates
+over `payments`, and executed against the database. Only allowlisted column
+expressions and operators are emitted; every value is bound as a query parameter, so
+rule values can never be injected into the query. Membership therefore always reflects
+the current state of the customer and payment tables.
+
+### Create a Segment
+
+```
+POST /v1/customer-segments
+Authorization: Bearer <access_token>
+```
+
+**Request Body:**
+```json
+{
+  "name": "High spenders",
+  "description": "Spent over 500 USD in the last 90 days",
+  "rules": {
+    "match": "all",
+    "conditions": [
+      { "field": "total_spend", "operator": "gte", "value": 50000, "currency": "USD", "windowDays": 90 }
+    ]
+  }
+}
+```
+
+**Response (201 Created):** the segment object shown above.
+
+**Response (400 Bad Request):**
+```json
+{
+  "statusCode": 400,
+  "message": [
+    "rules.conditions.0.field must be one of the following values: total_spend, payment_count, tags, country, last_payment_at"
+  ],
+  "error": "Bad Request"
+}
+```
+
+**Response (409 Conflict):**
+```json
+{
+  "statusCode": 409,
+  "message": "The merchant already has a customer segment with this name",
+  "error": "Conflict"
+}
+```
+
+### List Segments
+
+```
+GET /v1/customer-segments?page=1&limit=20
+Authorization: Bearer <access_token>
+```
+
+Returns a paginated list of the authenticated merchant's segments in the standard
+`{ data, total, page, limit }` envelope.
+
+### Get a Segment
+
+```
+GET /v1/customer-segments/:id
+Authorization: Bearer <access_token>
+```
+
+Returns the segment, or `404 Not Found` if it does not exist or belongs to another merchant.
+
+### Update a Segment
+
+```
+PATCH /v1/customer-segments/:id
+Authorization: Bearer <access_token>
+```
+
+All fields are optional. `rules` replaces the whole rule set and is validated the same
+way as on create. Send `description: null` to clear the description.
+
+**Response (200 OK):** the updated segment object.
+
+### Delete a Segment
+
+```
+DELETE /v1/customer-segments/:id
+Authorization: Bearer <access_token>
+```
+
+Deletes the segment. **Response (204 No Content)** with no body.
+
+### List Segment Members
+
+```
+GET /v1/customer-segments/:id/customers?page=1&limit=20
+Authorization: Bearer <access_token>
+```
+
+Returns a paginated list of the active customers that currently match the segment's
+rules, computed by SQL at request time. The response uses the same customer shape and
+`{ data, total, page, limit }` envelope as `GET /v1/customers`.
+
+**Response (404 Not Found):**
+```json
+{
+  "statusCode": 404,
+  "message": "Customer segment not found or not owned by the authenticated merchant",
+  "error": "Not Found"
+}
+```
+
+### Segments as an Export Filter
+
+Segment membership can be used as a filter when exporting customers. Pass the segment
+identifier as `segmentId`:
+
+```
+GET /v1/customers/export?segmentId=7c9e6679-7425-40de-944b-e07fc1f90ae7
+Authorization: Bearer <access_token>
+```
+
+Only customers matching the segment's rules are exported. The segment must belong to
+the authenticated merchant; an unknown or foreign `segmentId` returns `404 Not Found`.
+`segmentId` can be combined with the other export filters (`search`, `tag`) using AND.
+
+### Database Schema
+
+### customer_segments table
+
+```sql
+id           UUID PRIMARY KEY
+merchantId   UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE
+name         VARCHAR(255) NOT NULL
+description  VARCHAR(1000)
+rules        JSONB NOT NULL
+createdAt    TIMESTAMP NOT NULL
+updatedAt    TIMESTAMP NOT NULL
+
+UNIQUE (merchantId, name)
+INDEX idx_customer_segments_merchant_id (merchantId)
+```
+
+Migration: `CreateCustomerSegments1792600000000` creates the `customer_segments`
+table and its index. The migration is reversible: `npm run migrate:revert` drops the
+table and index. No changes are made to the `customers` table, because membership is
+computed at query time.
+
+---
+
 ## See Also
 
 - [Payments](../README.md#payments) — Attaching customers to payments

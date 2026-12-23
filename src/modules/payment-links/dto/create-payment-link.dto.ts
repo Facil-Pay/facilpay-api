@@ -12,6 +12,7 @@ import {
   IsInt,
   IsArray,
   IsEnum,
+  IsUUID,
   Matches,
   ValidateNested,
   ArrayMinSize,
@@ -143,6 +144,14 @@ export class CreatePaymentLinkDto {
   @IsOptional()
   @ApiPropertyOptional({ example: 'https://merchant.example.com/cancelled', maxLength: 2048 })
   cancelUrl?: string;
+
+  @IsUUID('4')
+  @IsOptional()
+  @ApiPropertyOptional({
+    description: 'Storefront to associate with this payment link.',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  storefrontId?: string;
 }
 
 export class DuplicatePaymentLinkDto extends PartialType(CreatePaymentLinkDto) { }

@@ -26,7 +26,7 @@ export enum OverpaymentPolicy {
 
 @Entity('payments')
 @Index('IDX_payments_customerId_createdAt', ['customerId', 'createdAt'])
-@Index('IDX_payments_merchantId_payerCountry', ['merchantId', 'payerCountry'])
+@Index('IDX_payments_storefrontId', ['storefrontId'])
 export class Payment {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -99,6 +99,9 @@ export class Payment {
 
   @Column({ nullable: true })
   merchantId: string | null = null;
+
+  @Column({ type: 'uuid', nullable: true })
+  storefrontId: string | null = null;
 
   @Column({ nullable: true, length: 200 })
   customerId: string | null = null;

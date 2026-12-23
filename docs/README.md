@@ -37,6 +37,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 ### Customers and Products
 
 - [Customers](./CUSTOMERS.md) — Managing customer records
+- [Storefronts](./STOREFRONTS.md) — Multiple brands, domains, and reporting under one merchant
 - [Rates](./RATES.md) — Products and pricing (legacy, see also Coupons)
 
 ### Payouts and Settlements

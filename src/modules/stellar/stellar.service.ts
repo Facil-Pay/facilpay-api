@@ -1,7 +1,7 @@
 import { Injectable, Logger, InternalServerErrorException, BadRequestException, NotFoundException, Inject, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, LessThan, Repository } from 'typeorm';
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { MultiSigTransaction, MultiSigTransactionStatus } from './entities/multi-sig-transaction.entity';
 import { StellarAsset } from './entities/stellar-asset.entity';
@@ -12,6 +12,7 @@ import { WebhooksService } from '../webhooks/webhooks.service';
 import { StellarHorizonClientService } from './stellar-horizon-client.service';
 import { Cron } from '@nestjs/schedule';
 import { MailService } from '../auth/mail/mail.service';
+import { fetchIssuerStellarToml, stellarTomlListsAsset } from './stellar-asset-verification.util';
 
 export interface StellarLowBalanceThreshold {
   assetCode: string;
@@ -500,6 +501,102 @@ export class StellarService {
   }
 
   /**
+   * Resolves a Stellar federation address (`name*domain`) to a public key.
+   * Returns the input unchanged when it is already a valid Stellar address.
+   */
+  async resolveFederationAddress(addressOrFederation: string): Promise<string> {
+    const value = addressOrFederation?.trim();
+    if (!value) {
+      throw new BadRequestException('Stellar address or federation address is required');
+    }
+
+    if (
+      StellarSdk.StrKey.isValidEd25519PublicKey(value) ||
+      StellarSdk.StrKey.isValidMuxedAccount(value)
+    ) {
+      return value;
+    }
+
+    const separatorIndex = value.indexOf('*');
+    if (separatorIndex <= 0 || separatorIndex !== value.lastIndexOf('*') || separatorIndex === value.length - 1) {
+      throw new BadRequestException('Invalid Stellar address or federation address');
+    }
+
+    const domain = value.slice(separatorIndex + 1).toLowerCase();
+    if (!/^[a-z0-9.-]+$/.test(domain) || domain.startsWith('.') || domain.endsWith('.')) {
+      throw new BadRequestException('Invalid federation domain');
+    }
+
+    const federationUrl =
+      `https://${domain}/.well-known/stellar.toml`;
+
+    let tomlText: string;
+    try {
+      const response = await fetch(federationUrl);
+      if (!response.ok) {
+        throw new Error(`stellar.toml returned ${response.status}`);
+      }
+      tomlText = await response.text();
+    } catch (error) {
+      this.logger.warn(
+        `Unable to fetch stellar.toml for federation address ${value}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new BadRequestException('Unable to resolve federation address');
+    }
+
+    const federationServerMatch = tomlText.match(/^\s*FEDERATION_SERVER\s*=\s*"([^"]+)"/m);
+    if (!federationServerMatch) {
+      throw new BadRequestException('Federation server not advertised by domain');
+    }
+
+    const federationServer = federationServerMatch[1].replace(/\/$/, '');
+    const query = `${federationServer}?type=name&q=${encodeURIComponent(value)}`;
+
+    let payload: any;
+    try {
+      const response = await fetch(query);
+      if (!response.ok) {
+        throw new Error(`Federation server returned ${response.status}`);
+      }
+      payload = await response.json();
+    } catch (error) {
+      this.logger.warn(
+        `Unable to resolve federation address ${value}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new BadRequestException('Unable to resolve federation address');
+    }
+
+    const accountId: string | undefined = payload?.account_id;
+    if (!accountId || !StellarSdk.StrKey.isValidEd25519PublicKey(accountId)) {
+      throw new BadRequestException('Federation address did not resolve to a valid Stellar account');
+    }
+
+    return accountId;
+  }
+
+  /**
+   * Verifies that a recipient account exists and holds a trustline for the
+   * given asset. Used when saving payout recipients and before each payout.
+   */
+  async verifyRecipientAccount(
+    address: string,
+    assetCode: string,
+    memo?: string | null,
+  ): Promise<{ address: string; exists: boolean; hasTrustline: boolean; requiresMemo: boolean }> {
+    const resolved = await this.resolveFederationAddress(address);
+    await this.validatePayoutRecipient(resolved, assetCode, memo);
+
+    const account = await this.getServer().loadAccount(resolved);
+    const code = assetCode.toUpperCase();
+    const hasTrustline =
+      code === 'XLM' ||
+      account.balances.some((balance: any) => balance.asset_code === code);
+    const requiresMemo = Boolean((account as any).data_attr?.['config.memo_required']);
+
+    return { address: resolved, exists: true, hasTrustline, requiresMemo };
+  }
+
+  /**
    * Sends a payout from the platform account. Non-native assets are sent with
    * the issuer of the matching balance held by the platform account.
    */
@@ -644,6 +741,22 @@ export class StellarService {
   }
 
   async addTrustline(dto: AddTrustlineDto, merchantId: string): Promise<StellarAsset> {
+    if (!StellarSdk.StrKey.isValidEd25519PublicKey(dto.assetIssuer)) {
+      throw new BadRequestException('Asset issuer must be a valid Stellar public key');
+    }
+    if (!/^[A-Za-z0-9]{1,12}$/.test(dto.assetCode)) {
+      throw new BadRequestException('Asset code must contain 1 to 12 alphanumeric characters');
+    }
+
+    const verification = await this.verifyIssuerAsset(dto.assetCode, dto.assetIssuer);
+    if (!verification.isVerified && dto.confirmUnverified !== true) {
+      throw new BadRequestException({
+        message: 'Issuer could not be verified for this asset. Set confirmUnverified to true to proceed.',
+        isVerified: false,
+        issuerHomeDomain: verification.issuerHomeDomain,
+      });
+    }
+
     const existing = await this.assetRepo.findOne({
       where: { merchantId, assetCode: dto.assetCode, assetIssuer: dto.assetIssuer },
     });
@@ -651,6 +764,9 @@ export class StellarService {
     if (existing) {
       existing.isAccepted = true;
       existing.trustlineAddedAt = new Date();
+      existing.isVerified = verification.isVerified;
+      existing.issuerHomeDomain = verification.issuerHomeDomain;
+      existing.verificationCheckedAt = new Date();
       return this.assetRepo.save(existing);
     }
 
@@ -660,9 +776,55 @@ export class StellarService {
       assetIssuer: dto.assetIssuer,
       isAccepted: true,
       trustlineAddedAt: new Date(),
+      isVerified: verification.isVerified,
+      issuerHomeDomain: verification.issuerHomeDomain,
+      verificationCheckedAt: new Date(),
     });
 
     return this.assetRepo.save(asset);
+  }
+
+  private async verifyIssuerAsset(
+    assetCode: string,
+    assetIssuer: string,
+  ): Promise<{ isVerified: boolean; issuerHomeDomain: string | null }> {
+    let issuerHomeDomain: string | null = null;
+    try {
+      const issuer = await this.getServer().loadAccount(assetIssuer);
+      issuerHomeDomain = issuer.home_domain?.trim() || null;
+      if (!issuerHomeDomain) {
+        this.logger.warn(`Stellar issuer ${assetIssuer} has no home domain`);
+        return { isVerified: false, issuerHomeDomain: null };
+      }
+      const toml = await fetchIssuerStellarToml(issuerHomeDomain);
+      return {
+        isVerified: stellarTomlListsAsset(toml, assetCode, assetIssuer),
+        issuerHomeDomain,
+      };
+    } catch (error) {
+      this.logger.warn(
+        `Could not verify Stellar asset ${assetCode}:${assetIssuer}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return { isVerified: false, issuerHomeDomain };
+    }
+  }
+
+  @Cron('0 4 * * 0', { timeZone: 'UTC' })
+  async recheckStellarAssetVerifications(): Promise<void> {
+    const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const assets = await this.assetRepo.find({
+      where: [{ verificationCheckedAt: IsNull() }, { verificationCheckedAt: LessThan(cutoff) }],
+    });
+
+    for (const asset of assets) {
+      const verification = await this.verifyIssuerAsset(asset.assetCode, asset.assetIssuer);
+      asset.isVerified = verification.isVerified;
+      asset.issuerHomeDomain = verification.issuerHomeDomain;
+      asset.verificationCheckedAt = new Date();
+      await this.assetRepo.save(asset);
+    }
   }
 
   async removeTrustline(dto: RemoveTrustlineDto, merchantId: string): Promise<void> {

@@ -147,6 +147,14 @@ export class CreatePaymentDto {
   })
   merchantId?: string;
 
+  @IsUUID('4')
+  @IsOptional()
+  @ApiPropertyOptional({
+    description: 'Storefront to associate with this payment. Must belong to the payment merchant.',
+    example: '550e8400-e29b-41d4-a716-446655440000',
+  })
+  storefrontId?: string;
+
   @IsString()
   @IsOptional()
   @MaxLength(200)

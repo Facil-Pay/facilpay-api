@@ -639,6 +639,13 @@ export class EmailNotificationService {
       ccEmails?: string[];
       bccEmails?: string[];
       lateFeeAmount?: string;
+      branding?: {
+        displayName: string;
+        logo: string | null;
+        primaryColor: string;
+        supportEmail: string | null;
+        supportUrl: string | null;
+      };
     },
     jobId?: string,
   ): Promise<void> {
@@ -647,12 +654,17 @@ export class EmailNotificationService {
       to,
       cc: data.ccEmails,
       bcc: data.bccEmails,
-      subject: `Invoice ${data.invoiceNumber} from FacilPay`,
+      subject: `Invoice ${data.invoiceNumber} from ${data.branding?.displayName ?? 'FacilPay'}`,
       invoiceId,
       attachments,
       templateName: 'invoice-created',
       templateData: {
         ...templateData,
+        merchantName: data.branding?.displayName ?? 'FacilPay',
+        merchantLogo: data.branding?.logo ?? null,
+        primaryColor: data.branding?.primaryColor ?? '#1a1a2e',
+        supportEmail: data.branding?.supportEmail ?? null,
+        supportUrl: data.branding?.supportUrl ?? null,
         dueDate: formatDate(new Date(data.dueDate)),
         formattedAmount: formatMoney(data.amount, data.currency),
       },

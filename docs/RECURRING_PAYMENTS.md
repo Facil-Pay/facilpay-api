@@ -30,10 +30,13 @@ The base path is `/v1/recurring-payments`.
 
 | Field | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `amount` | number | yes | — | Positive, minimum `0.01`. Copied to each generated payment. |
+| `amount` | number | yes | — | Positive, minimum `0.01`. Copied to each generated payment. Ignored when the plan is created from a `planId` or carries `items`. |
 | `currency` | string | yes | — | ISO 4217; must be a currency supported by this API instance. |
 | `interval` | enum | yes | — | `daily`, `weekly` or `monthly`. |
 | `trialDays` | integer | no | `0` | `0–365`. Number of free days before the first charge. |
+| `billingAnchorDay` | integer | no | `null` | `1–31`. Only valid for `monthly` plans. Pins every cycle to this day of the month; see [Billing anchor day](#billing-anchor-day). |
+| `planId` | UUID | no | `null` | Create the recurring payment from a reusable [plan template](#plan-templates). Copies the template's amount, currency, interval and trial days. |
+| `items` | array | no | `null` | Add-on line items (`productId`/`priceId` and `quantity`); see [Add-on items](#add-on-items). |
 | `description` | string | no | `null` | Max 500 characters; applied to every generated payment. |
 | `merchantId` | string | no | `null` | Merchant the plan belongs to (used for routing webhooks). |
 | `merchantEmail` | string | no | `null` | Receives per-payment notifications. |
@@ -52,6 +55,30 @@ already exist are never modified. Amount changes default to no proration. Set
 `prorationBehavior` to `create_adjustment` to include the unused-period fraction of the amount
 difference in the next charge. Downgrade adjustments are capped so the resulting charge remains
 at least `0.01`.
+
+### Billing anchor day
+
+`billingAnchorDay` (1–31) lets a merchant bill every subscriber on the same day of the month,
+regardless of the day they signed up. It is only accepted on `monthly` plans; sending it with
+`daily` or `weekly` returns `400 Bad Request`.
+
+- **First cycle** — the first charge is prorated from the signup date up to the next anchor date
+  using the existing proration helper (`recurring-payment-proration.ts`), so the subscriber only
+  pays for the days actually used. The prorated amount is recorded as `prorationAmount` on the
+  charge attempt.
+- **Subsequent cycles** — `nextRunAt` is always set to the anchor day of the following month.
+- **Short months** — when the anchor day does not exist in a month (e.g. `31` in April, or `29`–`31`
+  in February), the cycle bills on the **last day** of that month. The anchor day is not lost: the
+  next cycle returns to the configured day as soon as the month is long enough.
+- **Leap years** — February 29 is used in leap years and February 28 otherwise.
+- Plans without `billingAnchorDay` keep the previous behaviour (`+1 month` from the previous run),
+  so existing plans are unchanged.
+
+| Anchor | Jan | Feb (non-leap) | Feb (leap) | Apr |
+| --- | --- | --- | --- | --- |
+| `1` | Jan 1 | Feb 1 | Feb 1 | Apr 1 |
+| `29` | Jan 29 | Feb 28 | Feb 29 | Apr 29 |
+| `31` | Jan 31 | Feb 28 | Feb 29 | Apr 30 |
 
 ## Status lifecycle
 
@@ -247,6 +274,36 @@ curl -X PATCH http://localhost:3000/v1/recurring-payments/9f1c2b3a-4d5e-6f70-819
   -d '{"amount": 39.99, "interval": "weekly", "description": "Pro plan", "prorationBehavior": "create_adjustment"}'
 ```
 
+### 5a. Add-on items
+
+```
+POST   /v1/recurring-payments/:id/items
+DELETE /v1/recurring-payments/:id/items/:itemId
+```
+
+A recurring payment can carry an `items` array of add-ons (extra seats, storage, etc.) on top of
+the base plan. Each item has a `productId` (or `priceId`) and a positive integer `quantity`:
+
+```bash
+curl -X POST http://localhost:3000/v1/recurring-payments/9f1c2b3a-4d5e-6f70-8192-a3b4c5d6e7f8/items \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"productId": "550e8400-e29b-41d4-a716-446655440000", "quantity": 5}'
+```
+
+Rules:
+
+- The charge amount for a cycle equals the **sum of all items** (base plan plus add-ons), each
+  priced at `unitAmount × quantity`.
+- Adding or removing an item mid-cycle is prorated for the remainder of the current period using
+  the existing proration helper; the adjustment is reported as `prorationAmount` on the next charge.
+- Removing the **last** item returns `400 Bad Request` — a recurring payment must always have at
+  least one item.
+- Items are returned on the plan object and on each charge attempt, so charge history shows the
+  per-item breakdown (`items: [{ itemId, productId, quantity, unitAmount, amount }]`).
+- `DELETE` returns `404 Not Found` when the item does not belong to the plan or the plan is not
+  owned by the caller.
+
 ### 6. Preview amount proration
 
 ```
@@ -319,6 +376,47 @@ atomically on confirmation, and cannot be replayed. Successful cancellation emit
 `recurring.cancelled` merchant webhook event. Invalid, expired, disabled, or previously used links
 return `400 Bad Request`.
 
+## Plan templates
+
+Reusable plan templates live under `/v1/plans` and are scoped to the authenticated merchant.
+A template stores `name`, `amount`, `currency`, `interval` and `trialDays`; recurring payments can
+then be created from it with `planId` instead of repeating the pricing on every subscriber.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/v1/plans` | Create a template. |
+| `GET` | `/v1/plans` | List the merchant's templates (archived ones excluded unless `includeArchived=true`). |
+| `GET` | `/v1/plans/:id` | Fetch a template. |
+| `PATCH` | `/v1/plans/:id` | Update `name`, `amount`, `currency`, `interval`, `trialDays` or archive it. |
+| `DELETE` | `/v1/plans/:id` | Archive the template (soft delete). |
+
+```bash
+curl -X POST http://localhost:3000/v1/plans \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Pro monthly", "amount": 29.99, "currency": "USD", "interval": "monthly", "trialDays": 14}'
+```
+
+Creating a recurring payment from a template:
+
+```bash
+curl -X POST http://localhost:3000/v1/recurring-payments \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"planId": "3c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f", "payerEmail": "payer@example.com"}'
+```
+
+Rules:
+
+- **Price changes only affect new subscribers** by default. Existing recurring payments keep the
+  amount they were created with. Pass `migrateExisting=true` on `PATCH /v1/plans/:id` to push the
+  new amount/interval to every active recurring payment created from that template.
+- **Archived plans cannot take new subscribers** — creating a recurring payment from an archived
+  `planId` returns `400 Bad Request`. Existing subscribers continue to be billed.
+- Templates are merchant-scoped: another merchant's `planId` returns `404 Not Found`.
+- Recurring payment responses include the resolved `plan` object (or `null` when created without a
+  template).
+
 ## Scheduling and execution
 
 - A cron job (`processDuePlans`, `@Cron(EVERY_MINUTE)`) loads all `active` and `trialing` plans
@@ -339,7 +437,7 @@ return `400 Bad Request`.
 | --- | --- |
 | `daily` | +1 day |
 | `weekly` | +7 days |
-| `monthly` | +1 month |
+| `monthly` | +1 month, or the next `billingAnchorDay` when set (clamped to the last day of short months) |
 
 ## Trial handling
 
@@ -408,8 +506,9 @@ another full run of failures before it auto-pauses again.
 ## Charge history
 
 Every attempt is persisted in `recurring_payment_charges` with `cycleNumber`, `paymentId`, `amount`,
-`status`, `failureReason` and `attemptedAt`, and is exposed by
-`GET /v1/recurring-payments/:id/charges`.
+`prorationAmount`, `status`, `failureReason` and `attemptedAt`, and is exposed by
+`GET /v1/recurring-payments/:id/charges`. When the plan carries add-on items, each attempt also
+stores the per-item breakdown so the history shows how the charge amount was composed.
 
 ## Relevant files
 
@@ -417,6 +516,9 @@ Every attempt is persisted in `recurring_payment_charges` with `cycleNumber`, `p
 - `src/modules/payments/recurring-payments.service.ts` — lifecycle, scheduler, failure handling.
 - `src/modules/payments/recurring-payment.entity.ts` — plan model and enums.
 - `src/modules/payments/recurring-payment-charge.entity.ts` — per-attempt model.
+- `src/modules/payments/recurring-payment-proration.ts` — proration helper used for anchor-day
+  first cycles and mid-cycle item changes.
 - `src/modules/payments/dto/create-recurring-payment.dto.ts` — create payload validation.
 - `src/modules/payments/dto/update-recurring-payment.dto.ts` — update payload validation.
+- `src/modules/products/` — reusable plan templates (`/v1/plans`) and add-on products.
 - `src/modules/notifications/templates/*/payer-recurring-payment-reminder.hbs` — reminder emails.
