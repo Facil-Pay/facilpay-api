@@ -36,6 +36,18 @@ export class RecurringPaymentCharge {
   @Column({ type: 'decimal', precision: 10, scale: 2, default: 0 })
   prorationAmount: number;
 
+  @Column({ type: 'uuid', nullable: true })
+  couponId: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  couponCode: string | null;
+
+  @Column({ type: 'decimal', precision: 10, scale: 2, default: 0 })
+  discountAmount: number;
+
+  @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })
+  chargedAmount: number | null;
+
   @Column({ type: 'varchar', length: 20 })
   status: RecurringPaymentChargeStatus;
 

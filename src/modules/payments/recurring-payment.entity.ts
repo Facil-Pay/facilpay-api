@@ -19,6 +19,15 @@ export enum RecurringPaymentStatus {
   CANCELLED = 'cancelled',
 }
 
+export enum CancellationReason {
+  TOO_EXPENSIVE = 'too_expensive',
+  NOT_USING = 'not_using',
+  MISSING_FEATURES = 'missing_features',
+  SWITCHED_PROVIDER = 'switched_provider',
+  FOUND_ALTERNATIVE = 'found_alternative',
+  OTHER = 'other',
+}
+
 @Entity('recurring_payments')
 export class RecurringPayment {
   @PrimaryGeneratedColumn('uuid')
@@ -117,6 +126,28 @@ export class RecurringPayment {
 
   @Column({ type: 'timestamp', nullable: true })
   cancelledAt: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  couponId: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  couponCode: string | null;
+
+  @Column({ type: 'int', default: 0 })
+  couponCyclesApplied: number;
+
+  @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })
+  couponDiscountTotal: number | null;
+
+  @Column({
+    type: 'enum',
+    enum: CancellationReason,
+    nullable: true,
+  })
+  cancellationReason: CancellationReason | null;
+
+  @Column({ type: 'varchar', length: 1000, nullable: true })
+  cancellationFeedback: string | null;
 
   @CreateDateColumn()
   createdAt: Date;
