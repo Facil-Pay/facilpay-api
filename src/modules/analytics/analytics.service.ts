@@ -104,6 +104,19 @@ export interface SourceBreakdownResult {
   sources: SourceBreakdownRow[];
 }
 
+export interface CancellationReasonRow {
+  reason: string;
+  count: number;
+  percentage: number;
+}
+
+export interface CancellationReasonsResult {
+  from: string;
+  to: string;
+  total: number;
+  reasons: CancellationReasonRow[];
+}
+
 interface Aggregate {
   gross: number;
   fees: number;
@@ -427,6 +440,47 @@ export class AnalyticsService {
       to: to.toISOString(),
       currency,
       sources,
+    };
+  }
+
+  async getCancellationReasons(
+    merchantId: string,
+    dto: GetPaymentAnalyticsDto,
+  ): Promise<CancellationReasonsResult> {
+    const to = dto.to ? new Date(dto.to) : new Date();
+    const from = dto.from ? new Date(dto.from) : new Date(to.getTime() - DEFAULT_RANGE_MS);
+    if (from >= to) {
+      throw new BadRequestException('`from` must be before `to`');
+    }
+
+    const rows: Array<Record<string, string>> = await this.dataSource.query(
+      `SELECT COALESCE(NULLIF(rp."cancellationReason", ''), 'unspecified') AS reason,
+              COUNT(*)::int AS count
+         FROM "recurring_payments" rp
+        WHERE rp."merchantId" = $1
+          AND rp."status" = 'cancelled'
+          AND rp."cancelledAt" >= ($2::timestamptz AT TIME ZONE 'UTC')
+          AND rp."cancelledAt" < ($3::timestamptz AT TIME ZONE 'UTC')
+        GROUP BY 1
+        ORDER BY count DESC, reason ASC`,
+      [merchantId, from, to],
+    );
+
+    const counts = rows.map((row) => ({
+      reason: row.reason || 'unspecified',
+      count: Number(row.count),
+    }));
+    const total = counts.reduce((sum, row) => sum + row.count, 0);
+
+    return {
+      from: from.toISOString(),
+      to: to.toISOString(),
+      total,
+      reasons: counts.map((row) => ({
+        reason: row.reason,
+        count: row.count,
+        percentage: total > 0 ? Number(((row.count / total) * 100).toFixed(2)) : 0,
+      })),
     };
   }
 

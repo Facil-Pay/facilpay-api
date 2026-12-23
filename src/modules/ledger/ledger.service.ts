@@ -25,6 +25,16 @@ export interface LedgerBalance {
   balance: string;
 }
 
+/**
+ * Reference types written by instant settlements. The payout moves funds out
+ * of AVAILABLE into SETTLED, the fee is recognised as revenue in the same
+ * balanced transaction so the ledger stays consistent.
+ */
+export const INSTANT_SETTLEMENT_REFERENCE_TYPES = {
+  payout: 'INSTANT_SETTLEMENT',
+  fee: 'INSTANT_SETTLEMENT_FEE',
+} as const;
+
 export interface LedgerConsistencyReport {
   checkedAt: Date;
   unbalancedTransactions: Array<{
@@ -82,6 +92,79 @@ export class LedgerService {
   async append(input: LedgerTransactionInput): Promise<LedgerEntry[]> {
     this.historyCache.clear();
     return appendLedgerTransaction(this.ledgerRepository.manager, input);
+  }
+
+  /**
+   * Records an instant settlement as a single balanced ledger transaction:
+   * the payout leaves AVAILABLE for SETTLED and the fee is recognised as
+   * revenue. Both legs share one transactionId so consistency checks and
+   * double-spend guards treat them atomically.
+   */
+  async recordInstantSettlement(input: {
+    merchantId: string;
+    currency: string;
+    payoutAmount: string;
+    feeAmount: string;
+    referenceId: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<LedgerEntry[]> {
+    const payout = Number(input.payoutAmount);
+    const fee = Number(input.feeAmount);
+    if (!Number.isFinite(payout) || payout <= 0) {
+      throw new BadRequestException('payoutAmount must be a positive number');
+    }
+    if (!Number.isFinite(fee) || fee < 0) {
+      throw new BadRequestException('feeAmount must be zero or positive');
+    }
+    const total = payout + fee;
+    const entries: LedgerTransactionInput['entries'] = [
+      {
+        account: LedgerAccount.AVAILABLE,
+        amount: (-total).toFixed(2),
+        currency: input.currency,
+        referenceType: INSTANT_SETTLEMENT_REFERENCE_TYPES.payout,
+        referenceId: input.referenceId,
+        metadata: input.metadata,
+      },
+      {
+        account: LedgerAccount.SETTLED,
+        amount: payout.toFixed(2),
+        currency: input.currency,
+        referenceType: INSTANT_SETTLEMENT_REFERENCE_TYPES.payout,
+        referenceId: input.referenceId,
+        metadata: input.metadata,
+      },
+    ];
+    if (fee > 0) {
+      entries.push({
+        account: LedgerAccount.FEE,
+        amount: fee.toFixed(2),
+        currency: input.currency,
+        referenceType: INSTANT_SETTLEMENT_REFERENCE_TYPES.fee,
+        referenceId: input.referenceId,
+        metadata: input.metadata,
+      });
+    }
+    return this.append({
+      merchantId: input.merchantId,
+      entries,
+    });
+  }
+
+  /**
+   * Returns the AVAILABLE balance for a currency, used by instant settlements
+   * to check funds before reserving them. Scheduled settlements read the same
+   * AVAILABLE account, so both paths see the same spendable amount.
+   */
+  async getAvailableBalance(
+    merchantId: string,
+    currency: string,
+  ): Promise<string> {
+    const { balances } = await this.getBalance(merchantId, currency);
+    const available = balances.find(
+      (b) => b.account === LedgerAccount.AVAILABLE,
+    );
+    return available?.balance ?? '0';
   }
 
   async getBalance(

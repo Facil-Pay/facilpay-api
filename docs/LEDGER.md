@@ -63,3 +63,23 @@ balanced transaction. Refunds debit `AVAILABLE` and credit `PAYOUT` (or
 `PAYOUT`. The migration backfills historical completed payments, refunds, and
 settlements. A daily consistency job reports any transaction whose stored
 amounts do not sum to zero.
+
+## Instant settlements
+
+An instant settlement (`POST /v1/settlements/instant`) moves funds out of
+`AVAILABLE` immediately instead of waiting for the scheduled run. It records
+two balanced transactions:
+
+- **Payout** — debits `AVAILABLE` and credits `PAYOUT` for the payout amount,
+  with `referenceType` `SETTLEMENT` and the settlement ID as `referenceId`.
+- **Fee** — when the merchant's instant payout fee (fixed amount plus basis
+  points) is greater than zero, debits `AVAILABLE` and credits `FEES` for the
+  fee, with `referenceType` `FEE` and the settlement ID as `referenceId`.
+
+The fee is charged on top of the payout, so the total debited from
+`AVAILABLE` is the payout amount plus the fee. The fee is returned in the
+preview (`POST /v1/settlements/instant/preview`) before the merchant confirms,
+and the same fee is applied when the settlement is created. Instant
+settlements count against the merchant's daily instant payout limit and
+reserve the funds in the same way as scheduled settlements, so the two cannot
+double-spend the same balance.

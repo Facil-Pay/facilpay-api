@@ -5,14 +5,22 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Customer } from './customer.entity';
 import { CustomerNote } from './entities/customer-note.entity';
 import { CustomerWallet } from './entities/customer-wallet.entity';
+import { CustomerSegment } from './entities/customer-segment.entity';
 import { CustomersController } from './customers.controller';
 import { CustomersService } from './customers.service';
 import { CustomerPortalService } from './customer-portal.service';
+import { CustomerSegmentsController } from './customer-segments.controller';
+import { CustomerSegmentsService } from './customer-segments.service';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Customer, CustomerNote, CustomerWallet]),
+    TypeOrmModule.forFeature([
+      Customer,
+      CustomerNote,
+      CustomerWallet,
+      CustomerSegment,
+    ]),
     AuditLogsModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
@@ -24,8 +32,8 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module';
     }),
     ConfigModule,
   ],
-  controllers: [CustomersController],
-  providers: [CustomersService, CustomerPortalService],
-  exports: [CustomersService],
+  controllers: [CustomersController, CustomerSegmentsController],
+  providers: [CustomersService, CustomerPortalService, CustomerSegmentsService],
+  exports: [CustomersService, CustomerSegmentsService],
 })
 export class CustomersModule {}
