@@ -9,6 +9,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -136,6 +137,14 @@ export class CreateInvoiceDto {
   @Type(() => InvoiceLineItemDto)
   @ApiProperty({ type: [InvoiceLineItemDto] })
   lineItems: InvoiceLineItemDto[];
+
+  @IsOptional()
+  @IsUUID('4')
+  @ApiPropertyOptional({
+    description: 'Storefront to associate with this invoice.',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  storefrontId?: string;
 }
 
 export class UpdateInvoiceDto extends PartialType(CreateInvoiceDto) {}

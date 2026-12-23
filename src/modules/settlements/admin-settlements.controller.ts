@@ -12,6 +12,11 @@ import { SettlementsService } from './settlements.service';
 import { GetSettlementsDto } from './dto/get-settlements.dto';
 import { UpsertSettlementConfigDto } from './dto/upsert-settlement-config.dto';
 import { SetMerchantReserveConfigDto, GetMerchantReserveConfigQueryDto, MerchantReserveConfigResponseDto } from './dto/admin-reserve-config.dto';
+import {
+  SetInstantPayoutConfigDto,
+  GetInstantPayoutConfigQueryDto,
+  InstantPayoutConfigResponseDto,
+} from './dto/admin-instant-payout-config.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -85,6 +90,53 @@ export class AdminSettlementsController {
       reservePercent: dto.reservePercent,
       reserveDays: dto.reserveDays,
       totalReservedAmount: config?.totalReservedAmount || 0,
+    };
+  }
+
+  @Get('instant-payout-config')
+  @ApiOperation({
+    summary: 'Get instant payout config for a merchant (admin)',
+    description:
+      'Admin-only endpoint. Returns the instant payout fee configuration (fixed fee + basis points) and the daily instant payout limit for a merchant.',
+  })
+  @ApiQuery({ name: 'merchantId', required: true, description: 'Merchant ID' })
+  @ApiQuery({ name: 'currency', required: true, description: 'Currency code' })
+  @ApiOkResponse({ description: 'Instant payout config.', type: InstantPayoutConfigResponseDto })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
+  @ApiForbiddenResponse({ description: 'Admin role required.' })
+  async getInstantPayoutConfig(
+    @Query() query: GetInstantPayoutConfigQueryDto,
+  ): Promise<InstantPayoutConfigResponseDto | null> {
+    const config = await this.service.getInstantPayoutConfig(query.merchantId, query.currency);
+    if (!config) return null;
+    return {
+      merchantId: query.merchantId,
+      currency: query.currency,
+      ...config,
+    };
+  }
+
+  @Post('instant-payout-config')
+  @ApiOperation({
+    summary: 'Set instant payout config for a merchant (admin)',
+    description:
+      'Admin-only endpoint. Sets the instant payout fee (fixed amount + basis points) and the daily instant payout limit for a merchant.',
+  })
+  @ApiOkResponse({ description: 'Instant payout config set.', type: InstantPayoutConfigResponseDto })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
+  @ApiForbiddenResponse({ description: 'Admin role required.' })
+  async setInstantPayoutConfig(
+    @Body() dto: SetInstantPayoutConfigDto,
+  ): Promise<InstantPayoutConfigResponseDto> {
+    const config = await this.service.setInstantPayoutConfig(dto.merchantId, dto.currency, {
+      feeFixed: dto.feeFixed,
+      feeBps: dto.feeBps,
+      dailyLimit: dto.dailyLimit,
+    });
+    return {
+      merchantId: dto.merchantId,
+      currency: dto.currency,
+      ...config,
     };
   }
 

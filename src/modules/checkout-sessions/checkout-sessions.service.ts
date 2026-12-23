@@ -4,6 +4,7 @@ import {
   BadRequestException,
   GoneException,
   UnprocessableEntityException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -13,6 +14,7 @@ import { ConfigService } from '@nestjs/config';
 import { CheckoutSession, CheckoutSessionStatus, LineItem } from './entities/checkout-session.entity';
 import { CreateCheckoutSessionDto, LineItemDto } from './dto/create-checkout-session.dto';
 import { MerchantsService } from '../merchants/merchants.service';
+import { StorefrontsService } from '../merchants/storefronts.service';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { PaymentsService } from '../payments/payments.service';
 import { ProductsService } from '../products/products.service';
@@ -94,7 +96,13 @@ export interface CrossSellProductSuggestion {
 
 export interface PublicSessionResponse {
   session: CheckoutSession;
-  branding: { displayName: string; logo: string | null; primaryColor: string };
+  branding: {
+    displayName: string;
+    logo: string | null;
+    primaryColor: string;
+    supportEmail: string | null;
+    supportUrl: string | null;
+  };
   crossSellProducts: CrossSellProductSuggestion[];
   locale: string;
   uiStrings: Record<string, string>;
@@ -115,6 +123,8 @@ export class CheckoutSessionsService {
     private readonly configService: ConfigService,
     appLogger: AppLogger,
     private readonly couponsService: CouponsService,
+    @Optional()
+    private readonly storefrontsService?: StorefrontsService,
   ) {
     this.logger = appLogger.child({ module: CheckoutSessionsService.name });
     this.baseUrl = this.configService.get('CHECKOUT_BASE_URL', 'https://checkout.facilpay.com');
@@ -132,8 +142,14 @@ export class CheckoutSessionsService {
     if (!dto.lineItems || dto.lineItems.length === 0) {
       throw new BadRequestException('At least one line item is required');
     }
+    if (dto.storefrontId && !this.storefrontsService) {
+      throw new BadRequestException('Storefront selection is unavailable');
+    }
 
     const currency = dto.currency.toUpperCase();
+    const storefrontId = this.storefrontsService
+      ? await this.storefrontsService.resolveStorefrontId(merchantId, dto.storefrontId)
+      : null;
 
     const resolvedLineItems = await Promise.all(
       dto.lineItems.map(async (item) => {
@@ -192,6 +208,7 @@ export class CheckoutSessionsService {
     const session = this.sessionRepo.create({
       publicId,
       merchantId,
+      storefrontId,
       lineItems: resolvedLineItems as LineItem[],
       currency,
       subtotal,
@@ -269,7 +286,10 @@ export class CheckoutSessionsService {
       throw new GoneException('This checkout session has expired');
     }
 
-    const branding = await this.merchantsService.getBrandingWithDefaults(session.merchantId);
+    const branding = await this.merchantsService.getBrandingWithDefaults(
+      session.merchantId,
+      session.storefrontId,
+    );
     const crossSellProducts = await this.resolveCrossSellProducts(session);
     const locale = this.normalizeLocale(session.locale);
     const uiStrings = this.getUiStrings(locale);
@@ -414,12 +434,12 @@ export class CheckoutSessionsService {
    */
   async getHostedUrl(publicId: string): Promise<string> {
     const session = await this.findByPublicId(publicId);
-    const host = await this.resolveHostedHost(session.merchantId);
+    const host = await this.resolveHostedHost(session.merchantId, session.storefrontId);
     return `${host}/checkout/${session.publicId}`;
   }
 
-  private async resolveHostedHost(merchantId: string): Promise<string> {
-    const customHost = await this.merchantsService.resolveHostedHost(merchantId);
+  private async resolveHostedHost(merchantId: string, storefrontId?: string | null): Promise<string> {
+    const customHost = await this.merchantsService.resolveHostedHost(merchantId, storefrontId);
     if (customHost) {
       return customHost.startsWith('http') ? customHost : `https://${customHost}`;
     }
@@ -518,6 +538,7 @@ export class CheckoutSessionsService {
           amount: Number(session.total) / 100, // Convert from cents
           currency: session.currency,
           merchantId: session.merchantId,
+          storefrontId: session.storefrontId ?? undefined,
           description: session.lineItems.map(item => `${item.quantity}x ${item.name}`).join(', '),
           payerEmail,
           customerId: session.customerId ?? undefined,

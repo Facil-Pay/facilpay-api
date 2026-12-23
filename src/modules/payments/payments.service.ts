@@ -7,6 +7,7 @@ import {
   BadRequestException,
   UnprocessableEntityException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -68,7 +69,7 @@ import { EventsService } from '../events/events.service';
 import { Customer } from '../customers/customer.entity';
 import { CustomersService } from '../customers/customers.service';
 import { resolveCustomerForMerchant } from '../customers/customer-ownership';
-import { SingletonCron } from '../cron/singleton-cron.decorator';
+import { StorefrontsService } from '../merchants/storefronts.service';
 
 const DEFAULT_PAYMENT_EXPIRY_SECONDS = 1800;
 const DEFAULT_MAX_REFUNDS_PER_PAYMENT = 20;
@@ -104,6 +105,8 @@ export class PaymentsService {
     private readonly eventsService: EventsService,
     private readonly auditLogsService: AuditLogsService,
     private readonly customersService: CustomersService,
+    @Optional()
+    private readonly storefrontsService?: StorefrontsService,
   ) {
     this.logger = appLogger.child({ module: PaymentsService.name });
   }
@@ -291,6 +294,7 @@ export class PaymentsService {
     recurringPaymentId?: string,
     invoiceId?: string,
     authenticatedMerchantId?: string,
+    context: PaymentCreationContext = {},
   ): Promise<Payment> {
     const queryRunner = this.dataSource.createQueryRunner();
     let limitWarnings: MerchantLimitWarning[] = [];
@@ -301,6 +305,7 @@ export class PaymentsService {
       await queryRunner.startTransaction();
 
       let invoice: Invoice | null = null;
+      let relatedStorefrontId: string | null = null;
       if (invoiceId) {
         invoice = await queryRunner.manager.findOne(Invoice, {
           where: { id: invoiceId },
@@ -321,12 +326,32 @@ export class PaymentsService {
           }
           invoice.paymentId = null;
         }
+        relatedStorefrontId = invoice.storefrontId ?? null;
       }
 
       if (invoice) {
-        createPaymentDto = { ...createPaymentDto, amount: Number(invoicePrice(invoice).amountDue), currency: invoice.currency, merchantId: invoice.merchantId };
+        createPaymentDto = {
+          ...createPaymentDto,
+          amount: Number(invoicePrice(invoice).amountDue),
+          currency: invoice.currency,
+          merchantId: invoice.merchantId,
+          storefrontId: invoice.storefrontId ?? undefined,
+        };
       }
       let merchantId = createPaymentDto.merchantId;
+      let paymentLink: PaymentLink | null = null;
+      if (createPaymentDto.paymentLinkId) {
+        paymentLink = await queryRunner.manager.findOne(PaymentLink, {
+          where: { id: createPaymentDto.paymentLinkId },
+        });
+        if (paymentLink) {
+          if (merchantId && merchantId !== paymentLink.merchantId) {
+            throw new BadRequestException('Payment link does not belong to this merchant');
+          }
+          merchantId = paymentLink.merchantId;
+          relatedStorefrontId = paymentLink.storefrontId ?? null;
+        }
+      }
       let coupon: Coupon | null = null;
       let discountAmount = 0;
       let amountToCharge = Number(createPaymentDto.amount);
@@ -344,6 +369,8 @@ export class PaymentsService {
         if (merchantId && merchantId !== link.merchantId) {
           throw new BadRequestException('Payment link does not belong to this merchant');
         }
+        relatedStorefrontId = link.storefrontId ?? null;
+        paymentLink = link;
         merchantId = link.merchantId;
         if (createPaymentDto.currency !== link.currency) {
           throw new BadRequestException('Payment currency does not match payment link');
@@ -393,6 +420,24 @@ export class PaymentsService {
       if (merchantId) {
         await this.usersService.assertMerchantActive(merchantId);
       }
+      if (
+        relatedStorefrontId &&
+        createPaymentDto.storefrontId &&
+        createPaymentDto.storefrontId !== relatedStorefrontId
+      ) {
+        throw new BadRequestException(
+          'Payment storefront must match the invoice or payment link storefront',
+        );
+      }
+      let storefrontId = relatedStorefrontId;
+      if (!storefrontId && merchantId && this.storefrontsService) {
+        storefrontId = await this.storefrontsService.resolveStorefrontId(
+          merchantId,
+          createPaymentDto.storefrontId,
+        );
+      } else if (createPaymentDto.storefrontId && !storefrontId) {
+        throw new BadRequestException('A merchant is required when storefrontId is provided');
+      }
 
       await this.ensurePaymentLimits({ ...createPaymentDto, amount: amountToCharge, merchantId });
       const fee = await this.calculateFee(
@@ -405,6 +450,7 @@ export class PaymentsService {
       const payment = queryRunner.manager.create(Payment, {
         ...createPaymentDto,
         merchantId: merchantId ?? null,
+        storefrontId,
         amount: amountToCharge,
         recurringPaymentId: recurringPaymentId ?? null,
         invoiceId: invoice?.id ?? null,
@@ -416,6 +462,7 @@ export class PaymentsService {
         payerLocale: createPaymentDto.payerLocale
           ? normalizeLocale(createPaymentDto.payerLocale)
           : null,
+        payerCountry: normalizeCountryCode(context.payerCountry),
         feeAmount: fee.feeAmount,
         netAmount: fee.netAmount,
         feeBreakdown: fee.feeBreakdown,
@@ -488,6 +535,7 @@ export class PaymentsService {
         amount: Number(invoicePrice(invoice).amountDue),
         currency: invoice.currency,
         merchantId: invoice.merchantId,
+        storefrontId: invoice.storefrontId ?? undefined,
         payerEmail: payerEmail ?? invoice.customerEmail,
         description: `Payment for invoice ${invoiceNumber}`,
         dueDate: invoice.dueDate.toISOString(),
@@ -2264,11 +2312,18 @@ export class PaymentsService {
   private async sendPaymentConfirmedNotifications(
     payment: Payment,
   ): Promise<void> {
+    const storefrontBranding =
+      payment.merchantId && this.storefrontsService
+        ? await this.storefrontsService.getBranding(
+            payment.merchantId,
+            payment.storefrontId,
+          )
+        : null;
     if (payment.merchantEmail) {
       await this.emailNotificationService
         .sendMerchantPaymentReceived(
           payment.merchantEmail,
-          null,
+          storefrontBranding?.displayName ?? null,
           payment.id,
           String(payment.amount),
           payment.currency,
@@ -2278,17 +2333,30 @@ export class PaymentsService {
     }
 
     if (payment.payerEmail) {
-      await this.emailNotificationService
-        .sendPayerPaymentConfirmed(
-          payment.payerEmail,
-          null,
-          payment.id,
-          String(payment.amount),
-          payment.currency,
-          payment.description,
-          payment.payerLocale,
-        )
-        .catch(() => {});
+      if (storefrontBranding) {
+        await this.emailNotificationService
+          .sendPayerPaymentConfirmedWithBranding(payment.payerEmail, storefrontBranding, {
+            payerName: payment.payerName,
+            paymentId: payment.id,
+            amount: String(payment.amount),
+            currency: payment.currency,
+            description: payment.description,
+            locale: payment.payerLocale,
+          })
+          .catch(() => {});
+      } else {
+        await this.emailNotificationService
+          .sendPayerPaymentConfirmed(
+            payment.payerEmail,
+            null,
+            payment.id,
+            String(payment.amount),
+            payment.currency,
+            payment.description,
+            payment.payerLocale,
+          )
+          .catch(() => {});
+      }
     }
   }
 

@@ -2,6 +2,11 @@
 
 Merchants can issue itemized invoices before receiving payment. Invoice numbers are sequential per merchant, remain reserved after voiding, and are protected against concurrent creation.
 
+Invoice creation accepts an optional `storefrontId`. When omitted, the
+merchant's default storefront is used. Invoice emails and PDFs use its
+branding and support details; payments made against an invoice inherit the
+invoice's storefront.
+
 ## Invoice Numbering Configuration
 
 Merchants can customize invoice numbering through merchant settings:

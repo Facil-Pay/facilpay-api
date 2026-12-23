@@ -46,6 +46,7 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { UnmatchedTransactionsModule } from './modules/unmatched-transactions/unmatched-transactions.module';
 import { AnchorsModule } from './modules/anchors/anchors.module';
 import { ExportsModule } from './modules/exports/exports.module';
+import { RiskReviewsModule } from './modules/admin/risk-reviews/risk-reviews.module';
 
 import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
 
@@ -97,6 +98,7 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     UnmatchedTransactionsModule,
     AnchorsModule,
     ExportsModule,
+    RiskReviewsModule,
   ],
   controllers: [AppController],
   providers: [

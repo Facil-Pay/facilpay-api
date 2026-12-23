@@ -158,7 +158,10 @@ export class InvoiceReminderService {
     }
 
     // Get merchant branding for email customisation
-    const branding = await this.merchantsService.getBrandingWithDefaults(payment.merchantId || '');
+    const branding = await this.merchantsService.getBrandingWithDefaults(
+      payment.merchantId || '',
+      payment.storefrontId,
+    );
 
     // Build email content based on reminder type
     const emailData = this.buildReminderEmailData(payment, type, branding);
