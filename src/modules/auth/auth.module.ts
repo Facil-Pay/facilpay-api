@@ -11,6 +11,7 @@ import { AuthController } from './auth.controller';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RolesGuard } from './roles.guard';
 import { PermissionsGuard } from './guards/permissions.guard';
+import { CaptchaGuard } from './guards/captcha.guard';
 import { UsersModule } from '../users/users.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { JwtStrategy } from './jwt.strategy';
@@ -20,6 +21,7 @@ import { PasswordHistory } from './entities/password-history.entity';
 import { Role } from './entities/role.entity';
 import { LoginEvent } from './entities/login-event.entity';
 import { MailService } from './mail/mail.service';
+import { CaptchaService } from './captcha.service';
 import { PasswordStrengthService } from './password-strength.service';
 import { PasswordHistoryService } from './password-history.service';
 import { LoginHistoryService } from './login-history.service';
@@ -83,6 +85,8 @@ import { TrustedDevicesController } from './trusted-devices.controller';
     JwtAuthGuard,
     RolesGuard,
     PermissionsGuard,
+    CaptchaGuard,
+    CaptchaService,
     MailService,
     PasswordStrengthService,
     PasswordHistoryService,
