@@ -12,6 +12,12 @@ export enum CouponType {
   FIXED = 'FIXED',
 }
 
+export enum CouponDuration {
+  ONCE = 'ONCE',
+  REPEATING = 'REPEATING',
+  FOREVER = 'FOREVER',
+}
+
 @Entity('coupons')
 @Index('UQ_coupons_merchant_code', ['merchantId', 'code'], { unique: true })
 export class Coupon {
@@ -41,6 +47,12 @@ export class Coupon {
 
   @Column({ type: 'integer', default: 0 })
   reservedRedemptions: number;
+
+  @Column({ type: 'varchar', length: 16, default: CouponDuration.ONCE })
+  duration: CouponDuration;
+
+  @Column({ type: 'integer', nullable: true })
+  durationInCycles: number | null;
 
   @Column({ type: 'timestamptz', nullable: true })
   expiresAt: Date | null;

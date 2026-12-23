@@ -19,6 +19,9 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { AuthModule } from '../auth/auth.module';
 import { PayoutDestinationsController } from './payout-destinations.controller';
 import { Refund } from '../payments/refund.entity';
+import { InstantSettlementFeeConfig } from './entities/instant-settlement-fee-config.entity';
+import { InstantSettlementUsage } from './entities/instant-settlement-usage.entity';
+import { LedgerModule } from '../ledger/ledger.module';
 
 @Module({
   imports: [
@@ -26,6 +29,7 @@ import { Refund } from '../payments/refund.entity';
     AuthModule,
     StellarModule,
     AuditLogsModule,
+    LedgerModule,
     ScheduleModule.forRoot(),
     TypeOrmModule.forFeature([
       Settlement,
@@ -34,6 +38,8 @@ import { Refund } from '../payments/refund.entity';
       Payment,
       PayoutDestination,
       Refund,
+      InstantSettlementFeeConfig,
+      InstantSettlementUsage,
     ]),
     UsersModule,
     WebhooksModule,

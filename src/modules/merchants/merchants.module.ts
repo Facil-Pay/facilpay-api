@@ -15,20 +15,30 @@ import { MerchantLimit } from './entities/merchant-limit.entity';
 import { MerchantLimitsService } from './merchant-limits.service';
 import { Payment } from '../payments/payment.entity';
 import { MerchantDomain } from './entities/merchant-domain.entity';
-import { PayoutDestination } from '../settlements/entities/payout-destination.entity';
-import { StellarAsset } from '../stellar/entities/stellar-asset.entity';
-import { MerchantStellarTomlService } from './merchant-stellar-toml.service';
-import { PublicMerchantsController } from './public-merchants.controller';
+import { MerchantBranding } from './entities/merchant-branding.entity';
+import { Storefront } from './entities/storefront.entity';
+import { StorefrontsController } from './storefronts.controller';
+import { StorefrontsService } from './storefronts.service';
 
 @Module({
   imports: [
     ConfigModule,
     MerchantSecurityModule,
-    TypeOrmModule.forFeature([MerchantGeoRestriction, MerchantIpAllowlist, MerchantOnboarding, MerchantLimit, Payment, MerchantSettings, MerchantDomain, PayoutDestination, StellarAsset]),
+    TypeOrmModule.forFeature([
+      MerchantGeoRestriction,
+      MerchantIpAllowlist,
+      MerchantOnboarding,
+      MerchantLimit,
+      Payment,
+      MerchantSettings,
+      MerchantDomain,
+      MerchantBranding,
+      Storefront,
+    ]),
     AuditLogsModule,
   ],
-  controllers: [MerchantsController, PublicMerchantsController],
-  providers: [MerchantsService, GeoLookupService, MerchantLimitsService, MerchantStellarTomlService],
-  exports: [MerchantsService, GeoLookupService, MerchantLimitsService],
+  controllers: [MerchantsController, StorefrontsController],
+  providers: [MerchantsService, GeoLookupService, MerchantLimitsService, StorefrontsService],
+  exports: [MerchantsService, GeoLookupService, MerchantLimitsService, StorefrontsService],
 })
 export class MerchantsModule { }

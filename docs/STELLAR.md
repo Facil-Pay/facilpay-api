@@ -224,14 +224,15 @@ Returns all Stellar assets configured for the authenticated merchant.
 POST /v1/stellar/assets/trustline
 ```
 
-Adds a trustline for a Stellar asset and marks it as accepted. If the asset already exists for the merchant, it is re-marked as accepted.
+Adds a trustline for a Stellar asset and marks it as accepted. The API reads the issuer account's `home_domain` and checks `/.well-known/stellar.toml` for the asset. If the asset is not listed or the issuer cannot be verified, the request must include `confirmUnverified: true`. Verification is refreshed weekly.
 
 **Request Body**
 
 ```json
 {
   "assetCode": "USDC",
-  "assetIssuer": "GAX3..."
+  "assetIssuer": "GAX3...",
+  "confirmUnverified": false
 }
 ```
 
@@ -239,16 +240,21 @@ Adds a trustline for a Stellar asset and marks it as accepted. If the asset alre
 | ------------ | -------- | -------- | ------------------------------ |
 | `assetCode`  | `string` | Yes      | The asset code (e.g. `USDC`)   |
 | `assetIssuer`| `string` | Yes      | The asset issuer public key    |
+| `confirmUnverified` | `boolean` | No | Explicitly allow enabling the asset when issuer verification fails |
 
 **Response — `200 OK`**
 
 Returns the created or updated `StellarAsset`.
+
+The response includes `isVerified`, `issuerHomeDomain`, and `verificationCheckedAt`. A verified asset has `isVerified: true`; an unverified asset can only be saved when explicitly confirmed.
+Apply migration `1795600000000-AddStellarAssetVerification` to add verification fields. It can be reversed with `npm run migrate:revert`.
 
 **Error Responses**
 
 | Status | Condition             |
 | ------ | --------------------- |
 | `400`  | Missing required fields |
+| `400`  | Issuer verification failed and `confirmUnverified` was not set to `true` |
 | `401`  | Missing or invalid JWT |
 
 ---
@@ -561,88 +567,166 @@ table (`txHash`, `asset`, `amount`, `outcome`, `reason`, indexed by
 `paymentId`, with a unique constraint on `(paymentId, txHash)`); the revert
 drops the table.
 
-## SEP-1 stellar.toml for merchant domains
+---
 
-Merchants with a verified custom domain can publish a [SEP-1](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0001.md) `stellar.toml`. Wallets then show the merchant's identity when paying their accounts.
+## Saved Payout Recipients
+
+Merchants who pay the same suppliers repeatedly can save them as payout
+recipients instead of re-entering the destination address on every payout.
+Recipients are scoped to the authenticated merchant and can be referenced by
+`recipientId` when creating a payout.
+
+All endpoints require a valid JWT and are scoped to the authenticated merchant.
 
 ```
-GET /v1/public/merchants/:id/stellar.toml[?domain=pay.acme.com]
+GET    /v1/payout-recipients
+POST   /v1/payout-recipients
+GET    /v1/payout-recipients/:id
+PATCH  /v1/payout-recipients/:id
+DELETE /v1/payout-recipients/:id
 ```
 
-- Public, no authentication. The response is `text/plain; charset=utf-8` with `Access-Control-Allow-Origin: *`, as SEP-1 requires, whatever the API's CORS allowlist says. It is cached for 5 minutes (`Cache-Control: public, max-age=300`).
-- `domain` picks one of the merchant's verified domains; the default is the first verified domain. If the merchant has no verified domain, or `domain` is not verified, the response is `404`.
-- The network follows `STELLAR_NETWORK`: `PUBLIC` uses the mainnet passphrase and `status = "live"`; anything else uses testnet and `status = "test"`.
+### Create a Recipient
 
-### What is included (verified data only)
-
-| Field | Source | Included when |
-| --- | --- | --- |
-| `VERSION` | Constant `2.7.0` | Always |
-| `NETWORK_PASSPHRASE` | `STELLAR_NETWORK` | Always |
-| `ACCOUNTS` | Payout destinations | Email-verified (`verifiedAt` set) and past the 24-hour cooling-off period |
-| `ORG_URL` | Custom domain | DNS TXT-verified domain, as `https://<domain>` |
-| `ORG_NAME`, `ORG_DBA` | Legal / business name | Onboarding `approved` and not awaiting re-review |
-| `ORG_PHYSICAL_ADDRESS` | Business address | Same as above |
-| `ORG_PHONE_NUMBER` | Support phone | Same as above, and it normalizes to E.164 |
-| `ORG_SUPPORT_EMAIL` | Support email | Same as above |
-| `ORG_OFFICIAL_EMAIL` | Business email | Same as above, and the email is on the verified domain or one of its subdomains |
-| `[[CURRENCIES]]` | Accepted assets | Trustline confirmed, and the issuer is one of `ACCOUNTS` |
-
-Third-party assets the merchant only accepts, such as USDC, are not listed. Wallets attribute those through their issuer's own `home_domain`, and SEP-1 validators flag currencies whose issuer is not controlled by the domain. Every value is validated before it is written: invalid accounts, URLs, emails or phone numbers are dropped, never emitted. Text is escaped, so profile content cannot inject TOML keys. The output is under the SEP-1 100KB limit.
-
-Example:
-
-```toml
-VERSION = "2.7.0"
-NETWORK_PASSPHRASE = "Public Global Stellar Network ; September 2015"
-ACCOUNTS = ["GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ"]
-
-[DOCUMENTATION]
-ORG_NAME = "Acme Corp Ltd"
-ORG_DBA = "Acme"
-ORG_URL = "https://pay.acme.com"
-ORG_PHONE_NUMBER = "+14155552671"
-ORG_SUPPORT_EMAIL = "support@acme.com"
-
-[[CURRENCIES]]
-code = "ACME"
-issuer = "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ"
-status = "live"
+```
+POST /v1/payout-recipients
 ```
 
-### Serving it at `/.well-known/stellar.toml` on your domain
+**Request Body**
 
-SEP-1 clients fetch `https://<your-domain>/.well-known/stellar.toml` and require HTTPS. Proxy that path to FacilPay rather than redirecting: not every client follows redirects, and the file must appear to be served from your domain. Replace `MERCHANT_ID` and the domain.
-
-**nginx**
-
-```nginx
-location = /.well-known/stellar.toml {
-    proxy_pass https://api.facilpay.com/v1/public/merchants/MERCHANT_ID/stellar.toml?domain=pay.acme.com;
-    proxy_set_header Host api.facilpay.com;
-    proxy_ssl_server_name on;
-    add_header Access-Control-Allow-Origin * always;
+```json
+{
+  "name": "Acme Supplies",
+  "stellarAddress": "GABCD...",
+  "federationAddress": "supplier*example.com",
+  "memo": "INV-1042",
+  "assetCode": "USDC",
+  "assetIssuer": "GAX3..."
 }
 ```
 
-**Cloudflare Worker** (route `pay.acme.com/.well-known/stellar.toml`)
+| Field               | Type     | Required | Description                                                       |
+| ------------------- | -------- | -------- | ----------------------------------------------------------------- |
+| `name`              | `string` | Yes      | Human-readable label for the recipient                            |
+| `stellarAddress`    | `string` | No*      | Stellar public key (`G...`)                                       |
+| `federationAddress` | `string` | No*      | Stellar federation address (`name*domain`)                        |
+| `memo`              | `string` | No       | Default memo attached to payouts to this recipient                |
+| `assetCode`         | `string` | Yes      | Asset code (e.g. `USDC`, `XLM`)                                   |
+| `assetIssuer`       | `string` | No       | Asset issuer public key; required for non-native assets           |
 
-```js
-export default {
-  async fetch() {
-    const res = await fetch('https://api.facilpay.com/v1/public/merchants/MERCHANT_ID/stellar.toml?domain=pay.acme.com');
-    return new Response(res.body, {
-      status: res.status,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
-    });
-  },
-};
+\* At least one of `stellarAddress` or `federationAddress` must be provided.
+When a federation address is supplied it is resolved and the resulting Stellar
+account is stored alongside it.
+
+**Address verification**
+
+On create the destination account is verified against Horizon:
+
+- The account must exist on the network (otherwise `400`).
+- For non-native assets, the account must hold a trustline for the requested
+  asset (otherwise `400`).
+
+**Step-up auth**
+
+When step-up authentication is enabled for the merchant, creating a recipient
+requires a valid step-up token (see the step-up auth documentation). Requests
+without one are rejected with `403`.
+
+**Response — `201 Created`**
+
+```json
+{
+  "id": "123e4567-e89b-12d3-a456-426614174000",
+  "merchantId": "abc123",
+  "name": "Acme Supplies",
+  "stellarAddress": "GABCD...",
+  "federationAddress": "supplier*example.com",
+  "memo": "INV-1042",
+  "assetCode": "USDC",
+  "assetIssuer": "GAX3...",
+  "verifiedAt": "2026-01-26T10:00:00.000Z",
+  "createdAt": "2026-01-26T10:00:00.000Z",
+  "updatedAt": "2026-01-26T10:00:00.000Z"
+}
 ```
 
-**Static hosting** (Vercel, Netlify, S3): fetch the file in your build or on a schedule and publish it at `/.well-known/stellar.toml`, served as `text/plain` with `Access-Control-Allow-Origin: *`. Re-publish it when your accounts or profile change.
+### List Recipients
 
-To link an account to the domain, set its `home_domain` (for example with a `setOptions` operation) to the domain that serves the file.
+```
+GET /v1/payout-recipients
+```
 
-Check the published file with a SEP-1 validator, or with `StellarToml.Resolver.resolve('pay.acme.com')` from `@stellar/stellar-sdk`.
+Returns the merchant's saved recipients, newest first.
 
-Schema: migration `1795600000000-CreateMerchantDomains` creates the `merchant_domains` table that the custom-domain feature relies on; `npm run migrate:revert` drops it. Unit coverage: `src/modules/merchants/merchant-stellar-toml.service.spec.ts`, which lints the output against SEP-1 with the same `toml` parser the Stellar SDK uses. HTTP coverage: `test/stellar-toml.e2e-spec.ts`.
+**Response — `200 OK`**
+
+```json
+[
+  {
+    "id": "123e4567-e89b-12d3-a456-426614174000",
+    "merchantId": "abc123",
+    "name": "Acme Supplies",
+    "stellarAddress": "GABCD...",
+    "federationAddress": null,
+    "memo": "INV-1042",
+    "assetCode": "USDC",
+    "assetIssuer": "GAX3...",
+    "verifiedAt": "2026-01-26T10:00:00.000Z",
+    "createdAt": "2026-01-26T10:00:00.000Z",
+    "updatedAt": "2026-01-26T10:00:00.000Z"
+  }
+]
+```
+
+### Get, Update and Delete a Recipient
+
+```
+GET    /v1/payout-recipients/:id
+PATCH  /v1/payout-recipients/:id
+DELETE /v1/payout-recipients/:id
+```
+
+`PATCH` accepts any subset of `name`, `stellarAddress`, `federationAddress`,
+`memo`, `assetCode` and `assetIssuer`. When the destination address or asset
+changes, the address is re-verified (existence and trustline) before the update
+is saved. `DELETE` returns `204 No Content`.
+
+**Error Responses**
+
+| Status | Condition                                                       |
+| ------ | --------------------------------------------------------------- |
+| `400`  | Invalid address, account does not exist, or missing trustline   |
+| `401`  | Missing or invalid JWT                                          |
+| `403`  | Step-up authentication required                                 |
+| `404`  | Recipient not found (or belongs to another merchant)            |
+
+### Using a Recipient on a Payout
+
+Payout creation accepts an optional `recipientId`:
+
+```json
+{
+  "recipientId": "123e4567-e89b-12d3-a456-426614174000",
+  "amount": "250.00",
+  "assetCode": "USDC",
+  "assetIssuer": "GAX3..."
+}
+```
+
+When `recipientId` is supplied, the destination address, memo and asset are
+taken from the saved recipient (explicit fields, if also provided, must match
+the recipient). The recipient must belong to the authenticated merchant.
+
+**Pre-payout re-validation**
+
+Before each payout is submitted, the recipient's address is re-validated
+against Horizon: the account must still exist and, for non-native assets, still
+hold the trustline. If validation fails the payout is rejected with `400` and
+the recipient's `verifiedAt` timestamp is not updated.
+
+### Database
+
+Migration `CreatePayoutRecipients1793100000000` creates the
+`payout_recipients` table (`merchantId`, `name`, `stellarAddress`,
+`federationAddress`, `memo`, `assetCode`, `assetIssuer`, `verifiedAt`,
+indexed by `merchantId`); the revert drops the table.

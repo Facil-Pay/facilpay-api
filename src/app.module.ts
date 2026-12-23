@@ -1,5 +1,6 @@
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module';
+import { CronModule } from './modules/cron/cron.module';
 import { HttpMetricsMiddleware } from './modules/metrics/http-metrics.middleware';
 import { RequestLogsModule } from './modules/request-logs/request-logs.module';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -45,6 +46,7 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { UnmatchedTransactionsModule } from './modules/unmatched-transactions/unmatched-transactions.module';
 import { AnchorsModule } from './modules/anchors/anchors.module';
 import { ExportsModule } from './modules/exports/exports.module';
+import { RiskReviewsModule } from './modules/admin/risk-reviews/risk-reviews.module';
 
 import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
 
@@ -66,6 +68,7 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     LoggerModule,
     CorsModule,
     MetricsModule,
+    CronModule,
     MaintenanceModule,
     DatabaseModule,
     HealthModule,
@@ -95,6 +98,7 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     UnmatchedTransactionsModule,
     AnchorsModule,
     ExportsModule,
+    RiskReviewsModule,
   ],
   controllers: [AppController],
   providers: [

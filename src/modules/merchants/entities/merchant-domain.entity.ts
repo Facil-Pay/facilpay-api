@@ -17,6 +17,13 @@ export class MerchantDomain {
   @Column({ name: 'merchant_id', type: 'uuid' })
   merchantId: string;
 
+  @Column({ type: 'uuid', nullable: true })
+  storefrontId: string | null;
+
+  @ManyToOne(() => Merchant, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'merchant_id' })
+  merchant?: Merchant;
+
   @Column({ type: 'varchar', length: 255 })
   domain: string;
 

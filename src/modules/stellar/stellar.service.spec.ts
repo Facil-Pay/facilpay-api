@@ -1,4 +1,6 @@
 import { StellarService, parseLowBalanceThresholds } from './stellar.service';
+import * as assetVerification from './stellar-asset-verification.util';
+import * as StellarSdk from '@stellar/stellar-sdk';
 
 describe('StellarService fee and balance controls', () => {
   const createService = (
@@ -86,6 +88,99 @@ describe('StellarService fee and balance controls', () => {
       issuer: 'G_MISSING_ISSUER',
       isNative: () => false,
     })).resolves.toBe(false);
+  });
+
+  it('verifies an issuer asset against the issuer home domain TOML', async () => {
+    const service = createService() as any;
+    service.getServer = jest.fn(() => ({
+      loadAccount: jest.fn().mockResolvedValue({ home_domain: 'issuer.example' }),
+    }));
+    jest.spyOn(assetVerification, 'fetchIssuerStellarToml').mockResolvedValue(
+      '[[CURRENCIES]]\ncode="USDC"\nissuer="G_ISSUER"',
+    );
+
+    await expect(service.verifyIssuerAsset('USDC', 'G_ISSUER')).resolves.toEqual({
+      isVerified: true,
+      issuerHomeDomain: 'issuer.example',
+    });
+  });
+
+  it('does not verify an asset when the issuer TOML lists a different issuer', async () => {
+    const service = createService() as any;
+    service.getServer = jest.fn(() => ({
+      loadAccount: jest.fn().mockResolvedValue({ home_domain: 'issuer.example' }),
+    }));
+    jest.spyOn(assetVerification, 'fetchIssuerStellarToml').mockResolvedValue(
+      '[[CURRENCIES]]\ncode="USDC"\nissuer="G_OTHER_ISSUER"',
+    );
+
+    await expect(service.verifyIssuerAsset('USDC', 'G_ISSUER')).resolves.toEqual({
+      isVerified: false,
+      issuerHomeDomain: 'issuer.example',
+    });
+  });
+
+  it('requires explicit confirmation before saving an unverified asset', async () => {
+    const service = createService() as any;
+    service.assetRepo = {
+      findOne: jest.fn().mockResolvedValue(null),
+      create: jest.fn((asset) => asset),
+      save: jest.fn((asset) => Promise.resolve(asset)),
+    };
+    service.verifyIssuerAsset = jest.fn().mockResolvedValue({
+      isVerified: false,
+      issuerHomeDomain: 'issuer.example',
+    });
+    const dto = {
+      assetCode: 'USDC',
+      assetIssuer: StellarSdk.Keypair.random().publicKey(),
+    };
+
+    await expect(service.addTrustline(dto, 'merchant-id')).rejects.toMatchObject({
+      response: expect.objectContaining({ isVerified: false }),
+    });
+    expect(service.assetRepo.save).not.toHaveBeenCalled();
+
+    const asset = await service.addTrustline(
+      { ...dto, confirmUnverified: true },
+      'merchant-id',
+    );
+    expect(asset).toMatchObject({
+      isVerified: false,
+      issuerHomeDomain: 'issuer.example',
+      isAccepted: true,
+    });
+    expect(service.assetRepo.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes assets whose verification is older than seven days', async () => {
+    const service = createService() as any;
+    const asset = {
+      assetCode: 'USDC',
+      assetIssuer: 'G_ISSUER',
+      isVerified: true,
+      issuerHomeDomain: 'old.example',
+      verificationCheckedAt: new Date('2020-01-01T00:00:00.000Z'),
+    };
+    service.assetRepo = {
+      find: jest.fn().mockResolvedValue([asset]),
+      save: jest.fn().mockResolvedValue(asset),
+    };
+    service.verifyIssuerAsset = jest.fn().mockResolvedValue({
+      isVerified: false,
+      issuerHomeDomain: 'issuer.example',
+    });
+
+    await service.recheckStellarAssetVerifications();
+
+    expect(asset).toMatchObject({
+      isVerified: false,
+      issuerHomeDomain: 'issuer.example',
+    });
+    expect(asset.verificationCheckedAt.getTime()).toBeGreaterThan(
+      new Date('2020-01-01T00:00:00.000Z').getTime(),
+    );
+    expect(service.assetRepo.save).toHaveBeenCalledWith(asset);
   });
 
   it('alerts at most once per hour per asset and marks the distribution account degraded', async () => {

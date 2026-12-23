@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { LessThan, MoreThanOrEqual, Repository } from 'typeorm';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { RequestLog } from './request-log.entity';
 import { RequestLogsQueryDto } from './request-logs.dto';
 import { redact } from './redact';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 const RETENTION = 30 * 86_400_000;
 @Injectable()
 export class RequestLogsService {
@@ -50,6 +51,6 @@ export class RequestLogsService {
     return log;
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_2AM)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_2AM)
   async prune(): Promise<void> { await this.repo.delete({ createdAt: LessThan(new Date(Date.now() - RETENTION)) }); }
 }

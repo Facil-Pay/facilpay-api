@@ -167,6 +167,23 @@ it introduces no separate signing or encryption environment variables.
 | --- | --- | --- | --- | --- |
 | `WEBHOOK_SECRET` | Secret used for HMAC webhook signature verification | *(placeholder)* | **Yes** | a long random string |
 | `WEBHOOK_SECRET_GRACE_PERIOD_HOURS` | Hours the previous endpoint signing secret keeps signing deliveries after `POST /v1/webhooks/:id/rotate-secret` (a request can override it with `gracePeriodHours`) | `24` | No | `48` |
+| `WEBHOOK_CLIENT_CERT_ENCRYPTION_KEY` | Stable, high-entropy secret used to encrypt webhook mTLS client private keys with AES-256-GCM | *(none)* | When merchants upload client certificates | secret-manager supplied random value |
+
+## Merchant risk reviews
+
+See [MERCHANT_RISK_REVIEWS.md](MERCHANT_RISK_REVIEWS.md). A missing or invalid value falls back to the default.
+
+| Variable | Description | Default | Required | Example |
+| --- | --- | --- | --- | --- |
+| `RISK_REVIEW_WINDOW_DAYS` | Evaluation window (whole days) | `7` | No | `7` |
+| `RISK_REVIEW_BASELINE_DAYS` | History before the window used as the volume baseline (whole days) | `28` | No | `28` |
+| `RISK_REVIEW_MIN_PAYMENTS` | Minimum payments in the window before a rate rule can fire | `20` | No | `50` |
+| `RISK_REVIEW_VOLUME_SPIKE_MULTIPLIER` | Window volume ÷ baseline average per window that counts as a spike | `3` | No | `4` |
+| `RISK_REVIEW_VOLUME_SPIKE_MIN_VOLUME` | Ignore spikes below this window volume (per currency) | `1000` | No | `5000` |
+| `RISK_REVIEW_REFUND_RATE_THRESHOLD` | Refund rate (0–1) that raises a review | `0.1` | No | `0.08` |
+| `RISK_REVIEW_DISPUTE_RATE_THRESHOLD` | Dispute rate (0–1) that raises a review | `0.01` | No | `0.0075` |
+| `RISK_REVIEW_FAILED_PAYMENT_RATE_THRESHOLD` | Failed-payment rate (0–1) that raises a review | `0.25` | No | `0.3` |
+| `RISK_REVIEW_SCHEDULE_ENABLED` | Set to `false` to disable the hourly evaluation | `true` | No | `false` |
 
 > The `SUPPORTED_CURRENCIES` variable is read by
 > `src/modules/payments/currency-config.service.ts`; currencies not in

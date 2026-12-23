@@ -16,8 +16,11 @@ import {
   Sse,
   MessageEvent,
   Res,
+  Optional,
 } from '@nestjs/common';
 import { InvoiceService } from './invoice.service';
+import { GeoLookupService } from '../merchants/geo-lookup.service';
+import { resolvePayerCountry } from '../merchants/country-code';
 import { Observable } from 'rxjs';
 import { SseJwtGuard } from '../auth/guards/sse-jwt.guard';
 import { PaymentSseService } from './payment-sse.service';
@@ -96,6 +99,7 @@ export class PaymentsController {
     private readonly merchantsService: MerchantsService,
     private readonly invoiceService: InvoiceService,
     private readonly paymentVerificationService: PaymentVerificationService,
+    @Optional() private readonly geoLookupService?: GeoLookupService,
   ) { }
 
   @Post()
@@ -196,16 +200,20 @@ export class PaymentsController {
     @Req() req: Request,
     @Headers('x-test-mode') testModeHeader?: string,
   ) {
+    const clientIp = extractClientIp(req, this.trustedProxies);
     await this.merchantsService.enforceGeoRestriction(
       createPaymentDto.merchantId,
-      extractClientIp(req, this.trustedProxies),
+      clientIp,
       testModeHeader === 'true',
     );
+    // Resolved once here and stored on the payment; analytics never re-resolve it.
+    const payerCountry = resolvePayerCountry(this.geoLookupService, clientIp);
     return this.paymentsService.create(
       createPaymentDto,
       undefined,
       undefined,
       req.user?.id?.toString(),
+      { payerCountry },
     );
   }
 

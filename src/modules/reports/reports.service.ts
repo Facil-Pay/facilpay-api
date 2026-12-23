@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between } from 'typeorm';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { Logger } from 'pino';
 import { AppLogger } from '../logger/logger.service';
 import {
@@ -18,6 +18,7 @@ import { Payment, PaymentStatus } from '../payments/payment.entity';
 import { Refund } from '../payments/refund.entity';
 import { EmailNotificationService } from '../notifications/email-notification.service';
 import { csvEscape } from '../payments/export/payments-exporter';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 export interface ReportSummary {
   periodStart: Date;
@@ -250,7 +251,7 @@ export class ReportsService {
   // ─── Cron ─────────────────────────────────────────────────────────────────
 
   /** Runs every hour; dispatches due reports */
-  @Cron(CronExpression.EVERY_HOUR)
+  @SingletonCron(CronExpression.EVERY_HOUR)
   async dispatchDueReports(): Promise<void> {
     const active = await this.subscriptionRepo.find({
       where: { isActive: true },

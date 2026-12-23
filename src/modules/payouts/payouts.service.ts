@@ -30,6 +30,7 @@ import { SettlementStatus } from '../settlements/entities/settlement.entity';
 import { PaginatedResult } from '../../common/interfaces/paginated-result.interface';
 import { fromUnits, toUnits } from './payout-amount.util';
 import { UsersService } from '../users/users.service';
+import { PayoutRecipientsService } from './payout-recipients.service';
 
 export const PAYOUTS_QUEUE = 'payouts';
 
@@ -67,6 +68,7 @@ export class PayoutsService {
     private readonly eventsService: EventsService,
     private readonly auditLogsService: AuditLogsService,
     private readonly usersService: UsersService,
+    private readonly payoutRecipientsService: PayoutRecipientsService,
     configService: ConfigService,
   ) {
     this.defaultDailyLimit = String(
@@ -84,9 +86,32 @@ export class PayoutsService {
     this.authService.validateStepUpToken(stepUpToken, merchantId);
     await this.usersService.assertMerchantActive(merchantId);
 
-    const currency = dto.currency.toUpperCase();
+    let destination = dto.destination;
+    let currency = dto.currency?.toUpperCase();
+    let memo = dto.memo?.trim() || null;
+    let recipientId: string | null = null;
+
+    if (dto.recipientId) {
+      // Saved recipients are re-validated on every payout so a revoked
+      // trustline or closed account cannot be paid silently.
+      const resolved = await this.payoutRecipientsService.resolveAndValidateRecipient(
+        merchantId,
+        dto.recipientId,
+      );
+      destination = resolved.address;
+      currency = resolved.asset;
+      memo = resolved.memo ?? memo;
+      recipientId = resolved.recipientId;
+    }
+
+    if (!destination) {
+      throw new BadRequestException('destination or recipientId is required');
+    }
+    if (!currency) {
+      throw new BadRequestException('currency or recipientId is required');
+    }
+
     const amountUnits = toUnits(dto.amount);
-    const memo = dto.memo?.trim() || null;
 
     if (Buffer.byteLength(memo ?? '', 'utf8') > 28) {
       throw new BadRequestException('memo must be at most 28 bytes');
@@ -94,7 +119,7 @@ export class PayoutsService {
 
     // Network checks happen before taking the lock so a slow Horizon call
     // never holds up other payouts for this merchant.
-    await this.stellarService.validatePayoutRecipient(dto.destination, currency, memo);
+    await this.stellarService.validatePayoutRecipient(destination, currency, memo);
 
     const payout = await this.dataSource.transaction(async (manager) => {
       // Serialise payout creation per merchant+currency so two concurrent
@@ -135,7 +160,8 @@ export class PayoutsService {
       return manager.save(
         manager.create(Payout, {
           merchantId,
-          destination: dto.destination,
+          destination,
+          recipientId,
           amount: fromUnits(amountUnits),
           currency,
           memo,
@@ -168,6 +194,7 @@ export class PayoutsService {
         userAgent,
         metadata: {
           destination: payout.destination,
+          recipientId: payout.recipientId,
           amount: payout.amount,
           currency: payout.currency,
         },
@@ -420,6 +447,7 @@ export class PayoutsService {
       payoutId: payout.id,
       status: payout.status,
       destination: payout.destination,
+      recipientId: payout.recipientId,
       amount: payout.amount,
       currency: payout.currency,
       memo: payout.memo,
