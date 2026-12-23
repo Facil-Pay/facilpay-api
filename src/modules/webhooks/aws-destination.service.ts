@@ -4,6 +4,7 @@ import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { EventBridgeClient, PutEventsCommand } from '@aws-sdk/client-eventbridge';
 import { createHash } from 'crypto';
 import { WebhookEndpoint } from './entities/webhook-endpoint.entity';
+import { payloadEventType } from './payload-serializers/thin';
 
 export function validateDestination(endpoint: Partial<WebhookEndpoint>): void {
   const type = endpoint.destinationType ?? 'http';
@@ -52,7 +53,7 @@ export class AwsDestinationService {
       try {
         const result = await client.send(new PutEventsCommand({ Entries: [{
           EventBusName: endpoint.destinationArn!, Source: 'com.facilpay',
-          DetailType: payload.event || 'webhook', Detail: JSON.stringify(payload),
+          DetailType: payloadEventType(payload) || 'webhook', Detail: JSON.stringify(payload),
         }] }));
         // EventBridge can return HTTP 200 with per-entry failures.
         if (result.FailedEntryCount || !result.Entries?.[0]?.EventId) {

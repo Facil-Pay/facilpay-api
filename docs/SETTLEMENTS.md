@@ -140,7 +140,82 @@ Returns paginated settlements for the authenticated merchant, ordered by `proces
 
 ---
 
+### Instant Payout
+
+```
+POST /v1/settlements/instant
+```
+
+Requests an immediate payout of the merchant's available balance, or of a specific amount, instead of waiting for the next scheduled settlement run. An instant payout fee is deducted and the payout and fee are recorded as ledger entries.
+
+**Request Body**
+
+```json
+{
+  "amount": 500.00,
+  "currency": "USD",
+  "confirm": true
+}
+```
+
+| Field     | Type      | Required | Description                                                                 |
+| --------- | --------- | -------- | --------------------------------------------------------------------------- |
+| `amount`  | `number`  | No       | Amount to pay out instantly. Omit to pay out the full available balance.   |
+| `currency`| `string`  | Yes      | ISO 4217 currency code (e.g. `USD`, `EUR`)                                  |
+| `confirm` | `boolean` | No       | Must be `true` to execute the payout. When omitted or `false`, a fee preview is returned and no payout is made. |
+
+**Fee Preview Response — `200 OK`** (when `confirm` is not `true`)
+
+```json
+{
+  "preview": true,
+  "currency": "USD",
+  "availableAmount": 1200.00,
+  "payoutAmount": 500.00,
+  "fee": {
+    "fixed": 1.00,
+    "bps": 50,
+    "amount": 3.50
+  },
+  "netAmount": 496.50,
+  "dailyLimit": 5000.00,
+  "dailyUsed": 0.00,
+  "dailyRemaining": 5000.00
+}
+```
+
+**Confirmed Payout Response — `201 Created`**
+
+```json
+{
+  "preview": false,
+  "id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+  "merchantId": "merchant-uuid",
+  "currency": "USD",
+  "payoutAmount": 500.00,
+  "feeAmount": 3.50,
+  "netAmount": 496.50,
+  "status": "COMPLETED",
+  "ledgerEntryIds": ["ledger-entry-payout", "ledger-entry-fee"],
+  "processedAt": "2026-07-21T12:00:00.000Z"
+}
+```
+
+**Error Responses**
+
+| Status | Condition                                                                 |
+| ------ | ------------------------------------------------------------------------- |
+| `400`  | Invalid amount, currency, or amount exceeds available balance             |
+| `401`  | Missing or invalid JWT                                                    |
+| `403`  | Instant payouts are not enabled for this merchant                         |
+| `409`  | Daily instant payout limit exceeded, or balance already being settled     |
+
+> **Note:** Instant payouts and scheduled settlements share the same available balance. A payout locks the underlying payments/balance so a scheduled settlement run cannot include the same funds, and vice versa. If a scheduled settlement is already processing the balance, the instant payout is rejected with `409`.
+
+---
+
 ### List Settlement Adjustments
+=======
 
 ```
 GET /v1/settlements/:id/adjustments
@@ -235,7 +310,68 @@ Returns paginated settlements across **all** merchants. Supports the same date r
 
 ---
 
+### Configure Instant Payout Fee (Admin)
+
+```
+PUT /v1/admin/settlements/instant-config/:merchantId
+```
+
+Sets the instant payout fee and daily limit for a merchant. The fee is the sum of a fixed amount and a basis-points (bps) percentage of the payout amount.
+
+**Request Body**
+
+```json
+{
+  "enabled": true,
+  "feeFixed": 1.00,
+  "feeBps": 50,
+  "dailyLimit": 5000.00,
+  "currency": "USD"
+}
+```
+
+| Field        | Type      | Required | Description                                                              |
+| ------------ | --------- | -------- | ------------------------------------------------------------------------ |
+| `enabled`    | `boolean` | Yes      | Whether instant payouts are allowed for the merchant                     |
+| `feeFixed`   | `number`  | Yes      | Fixed fee per instant payout (in major currency units)                   |
+| `feeBps`     | `number`  | Yes      | Variable fee in basis points (1 bps = 0.01%). E.g. `50` = 0.5%           |
+| `dailyLimit` | `number`  | Yes      | Maximum total instant payout amount per merchant per UTC day             |
+| `currency`   | `string`  | Yes      | ISO 4217 currency code the configuration applies to                      |
+
+**Fee calculation**
+
+```
+fee = feeFixed + (payoutAmount * feeBps / 10000)
+```
+
+The fee is rounded to the currency's minor unit (e.g. cents for USD). The merchant receives `payoutAmount - fee`.
+
+**Response — `200 OK`**
+
+```json
+{
+  "merchantId": "merchant-uuid",
+  "enabled": true,
+  "feeFixed": 1.00,
+  "feeBps": 50,
+  "dailyLimit": 5000.00,
+  "currency": "USD",
+  "updatedAt": "2026-07-21T10:00:00.000Z"
+}
+```
+
+**Error Responses**
+
+| Status | Condition                  |
+| ------ | -------------------------- |
+| `401`  | Missing or invalid JWT     |
+| `403`  | Admin role required        |
+| `400`  | Invalid fee or limit values|
+
+---
+
 ### Manually Trigger Settlement Run (Admin)
+=======
 
 ```
 POST /v1/admin/settlements/run
@@ -307,7 +443,19 @@ For each merchant with pending payments:
 4. Updates `lastSettledAt` on the merchant's config to the current timestamp.
 5. Sends a settlement notification email to the merchant.
 
+### Instant Payouts
+
+Instant payouts let a merchant receive available funds immediately rather than waiting for the next scheduled settlement. When a payout is confirmed:
+
+1. The payout amount is validated against the merchant's available balance and the configured daily instant payout limit.
+2. The instant payout fee (`feeFixed + payoutAmount * feeBps / 10000`) is calculated and shown in a preview before confirmation.
+3. The payout and the fee are recorded as ledger entries (a payout debit and a fee debit), so the merchant's ledger reflects both the funds sent and the fee charged.
+4. The underlying balance is locked/marked as paid out so a subsequent scheduled settlement run cannot include the same funds. Conversely, if a scheduled settlement is already processing the balance, the instant payout is rejected.
+
+Daily limits reset at 00:00 UTC. The daily used amount is the sum of confirmed instant payout amounts for the merchant in the current UTC day.
+
 ### Refund Adjustments
+=======
 
 When a payment that has already been settled is later refunded, a `SettlementAdjustment` record is created on the original settlement. The adjustment stores the refund amount as a negative value, allowing the merchant to reconcile post-settlement refunds against their settlement history.
 
@@ -331,9 +479,12 @@ Each cron job processes only merchants whose config matches that schedule freque
 | ------------------------------------- | ------ | ------------- | ---------- |
 | `POST /v1/settlements/config`         | Yes    | Yes           | Any (merchant configures own) |
 | `GET /v1/settlements`                 | Yes    | Yes           | Any (returns own settlements) |
+| `POST /v1/settlements/instant`        | Yes    | Yes           | Any (merchant pays out own balance) |
 | `GET /v1/settlements/:id/adjustments` | Yes    | Yes           | Any (returns own adjustments) |
 | `GET /v1/admin/settlements`           | Yes    | Yes           | **ADMIN**  |
 | `POST /v1/admin/settlements/run`      | Yes    | Yes           | **ADMIN**  |
+| `PUT /v1/admin/settlements/instant-config/:merchantId` | Yes | Yes | **ADMIN** |
+=======
 
 Ownership is enforced at the service layer — merchants can only access their own settlement data. The admin endpoints bypass merchant filtering and require the `ADMIN` role.
 
@@ -423,6 +574,53 @@ curl -X POST https://api.facilpay.com/v1/admin/settlements/run \
 ```
 
 ---
+
+### Example 8: Preview an Instant Payout Fee
+
+```bash
+curl -X POST https://api.facilpay.com/v1/settlements/instant \
+  -H "Authorization: Bearer <jwt_token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "amount": 500.00,
+    "currency": "USD"
+  }'
+```
+
+---
+
+### Example 9: Confirm an Instant Payout
+
+```bash
+curl -X POST https://api.facilpay.com/v1/settlements/instant \
+  -H "Authorization: Bearer <jwt_token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "amount": 500.00,
+    "currency": "USD",
+    "confirm": true
+  }'
+```
+
+---
+
+### Example 10: Admin - Configure Instant Payout Fee
+
+```bash
+curl -X PUT https://api.facilpay.com/v1/admin/settlements/instant-config/merchant-uuid \
+  -H "Authorization: Bearer <admin_jwt_token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "enabled": true,
+    "feeFixed": 1.00,
+    "feeBps": 50,
+    "dailyLimit": 5000.00,
+    "currency": "USD"
+  }'
+```
+
+---
+=======
 
 ## Reconciliation Guide
 
@@ -570,6 +768,13 @@ A: A negative adjustment is created on the settlement record to track the post-s
 
 **Q: Can I manually trigger a settlement?**
 A: Yes, admins can call `POST /v1/admin/settlements/run` to trigger manual runs.
+
+**Q: How do instant payouts work?**
+A: Call `POST /v1/settlements/instant` without `confirm` to preview the fee, then call it again with `confirm: true` to execute. The fee (fixed + bps) is deducted and both the payout and fee are recorded as ledger entries. Instant payouts are subject to a per-merchant daily limit and cannot double-spend funds already being settled.
+
+**Q: Who sets the instant payout fee?**
+A: Admins configure the fixed fee, basis-point fee, and daily limit per merchant via `PUT /v1/admin/settlements/instant-config/:merchantId`.
+=======
 
 **Q: How do I reconcile settlements with my bank?**
 A: Use the settlement statement CSV and compare transaction amounts and counts with your bank statement.

@@ -347,7 +347,7 @@ export class WebhooksController {
   @ApiOperation({
     summary: 'Replay webhook events in a time range',
     description:
-      'Queues matching events in chronological order. Replay windows are limited to 7 days and 10000 events.',
+      'Queues matching events in chronological order. Replay windows are limited to 7 days and 10000 events. Events that do not match the endpoint filter are recorded as skipped.',
   })
   @ApiParam({ name: 'id', description: 'Webhook endpoint UUID' })
   @ApiBody({ type: ReplayWebhooksDto })
@@ -378,7 +378,7 @@ export class WebhooksController {
 
   @Get(':id/stats')
   @RequireScope('webhooks:read')
-  @ApiOperation({ summary: 'Delivery health over 24 hours and 7 days', description: 'Success rate is a fraction of attempted deliveries. Latencies are milliseconds for the latest attempt per delivery; pending deliveries are excluded. Cached for 60 seconds.' })
+  @ApiOperation({ summary: 'Delivery health over 24 hours and 7 days', description: 'Success rate is a fraction of attempted deliveries. Latencies are milliseconds for the latest attempt per delivery; pending and skipped deliveries are excluded. Cached for 60 seconds.' })
   getStats(@Param('id') id: string, @CurrentUser() user: User) {
     return this.webhooksService.getStats(id, user.id);
   }

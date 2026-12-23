@@ -6,6 +6,7 @@ import {
   NotFoundException,
   HttpException,
   HttpStatus,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -53,6 +54,7 @@ import { GeoLookupService } from '../merchants/geo-lookup.service';
 import { MagicLinkToken } from './entities/magic-link-token.entity';
 import { LoginHistoryService } from './login-history.service';
 import { LoginAlertsService } from './login-alerts.service';
+import { IssuedTrustedDevice, TrustedDevicesService } from './trusted-devices.service';
 
 export interface SessionMetadata {
   ipAddress?: string;
@@ -89,6 +91,7 @@ export class AuthService {
     private readonly geoLookupService: GeoLookupService,
     private readonly loginAlertsService: LoginAlertsService,
     appLogger: AppLogger,
+    @Optional() private readonly trustedDevices?: TrustedDevicesService,
   ) {
     this.logger = appLogger.child({ module: AuthService.name });
     this.maxFailedAttempts = this.configService.get<number>('LOGIN_MAX_ATTEMPTS', 5);
@@ -205,10 +208,17 @@ export class AuthService {
     };
   }
 
+  /**
+   * @param trustedDeviceCookie Raw `fp_trusted_device` cookie, if the browser sent one.
+   *   A valid trusted device skips the second factor.
+   * @returns `trustedDevice` is set only when a new device was trusted; the
+   *   controller turns it into the cookie and strips it from the body.
+   */
   async login(
     loginDto: LoginDto,
     ipAddress?: string,
     userAgent?: string,
+    trustedDeviceCookie?: string,
   ): Promise<{
     access_token?: string;
     refresh_token?: string;
@@ -217,6 +227,7 @@ export class AuthService {
     twoFactorToken?: string;
     availableMethods?: string[];
     message?: string;
+    trustedDevice?: IssuedTrustedDevice;
   }> {
     const user = await this.usersService.findByEmail(loginDto.email);
     if (!user) {
@@ -321,6 +332,22 @@ export class AuthService {
     const hasPasskeys = await this.webAuthnService.hasCredentials(user.id);
     if (user.twoFactorEnabled || hasPasskeys) {
       if (!loginDto.twoFactorCode) {
+        const trusted = trustedDeviceCookie
+          ? await this.trustedDevices?.verify(user, trustedDeviceCookie)
+          : null;
+        if (trusted) {
+          await this.auditLogsService.record({
+            actorId: user.id,
+            actorType: 'user',
+            action: 'auth.login.trusted_device',
+            resourceType: 'user',
+            resourceId: user.id,
+            ipAddress,
+            userAgent,
+            metadata: { email: user.email, trustedDeviceId: trusted.id },
+          });
+          return this.completeLogin(user, ipAddress, userAgent, loginDto.deviceId);
+        }
         return {
           '2fa_required': true,
           message: 'Two-factor authentication code required',
@@ -368,6 +395,24 @@ export class AuthService {
           });
           throw new UnauthorizedException('Invalid two-factor code');
         }
+      }
+
+      if (loginDto.trustDevice && this.trustedDevices) {
+        const result = await this.completeLogin(user, ipAddress, userAgent, loginDto.deviceId);
+        const trustedDevice = await this.trustedDevices.issue(user, { ipAddress, userAgent });
+        if (trustedDevice) {
+          await this.auditLogsService.record({
+            actorId: user.id,
+            actorType: 'user',
+            action: 'auth.trusted_device.created',
+            resourceType: 'user',
+            resourceId: user.id,
+            ipAddress,
+            userAgent,
+            metadata: { email: user.email, trustedDeviceId: trustedDevice.deviceId },
+          });
+        }
+        return trustedDevice ? { ...result, trustedDevice } : result;
       }
     }
 
@@ -566,6 +611,8 @@ export class AuthService {
 
     await this.usersService.resetFailedLoginAttempts(user.id);
     await this.usersService.enableTwoFactor(user.id);
+    // A new authenticator secret is a 2FA reset: devices trusted under the old one must prompt again.
+    await this.trustedDevices?.revokeAll(user.id);
 
     await this.auditLogsService.record({
       actorId: user.id,
@@ -638,6 +685,7 @@ export class AuthService {
       }
     }
     await this.usersService.disableTwoFactor(user.id);
+    await this.trustedDevices?.revokeAll(user.id);
 
     await this.auditLogsService.record({
       actorId: user.id,
@@ -1211,6 +1259,7 @@ export class AuthService {
     await this.passwordHistoryService.validatePasswordNotReused(user.id, resetPasswordDto.newPassword);
 
     await this.usersService.updatePassword(user.id, hashedPassword);
+    await this.trustedDevices?.revokeAll(user.id);
     await this.userRepository.update(
       { id: user.id },
       { passwordResetRequired: false },

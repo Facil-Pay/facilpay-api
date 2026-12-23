@@ -1,10 +1,11 @@
 import { Injectable, ConflictException, UnprocessableEntityException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan } from 'typeorm';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { createHash } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { IdempotencyKey } from './idempotency.entity';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 @Injectable()
 export class IdempotencyService {
@@ -152,7 +153,7 @@ export class IdempotencyService {
    * Runs every hour to remove keys past their expiresAt timestamp.
    * Mirrors the pattern used by PaymentsService.expirePendingPayments and ApiKeysService.pruneOldUsageRecords.
    */
-  @Cron(CronExpression.EVERY_HOUR)
+  @SingletonCron(CronExpression.EVERY_HOUR)
   async cleanupExpired(): Promise<void> {
     const result = await this.idempotencyRepository.delete({
       expiresAt: LessThan(new Date()),

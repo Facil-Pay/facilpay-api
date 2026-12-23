@@ -1,0 +1,37 @@
+<h2>Webhook Client Certificate Expiring</h2>
+
+<p>Hello,</p>
+
+<p>
+  The mutual TLS client certificate used to deliver webhooks to one of your endpoints
+  expires in <strong>{{daysUntilExpiry}} days</strong>. After it expires, your receiver
+  will reject our deliveries.
+</p>
+
+<table>
+  <tr>
+    <td><strong>Endpoint URL:</strong></td>
+    <td>{{endpointUrl}}</td>
+  </tr>
+  <tr>
+    <td><strong>Certificate subject:</strong></td>
+    <td>{{certificateSubject}}</td>
+  </tr>
+  <tr>
+    <td><strong>SHA-256 fingerprint:</strong></td>
+    <td>{{fingerprintSha256}}</td>
+  </tr>
+  <tr>
+    <td><strong>Expires on:</strong></td>
+    <td>{{expiryDate}}</td>
+  </tr>
+</table>
+
+<p>
+  Upload a renewed certificate and key with
+  <code>PUT {{manageUrl}}</code> before the expiry date.
+</p>
+
+<p>
+  {{> footer}}
+</p>

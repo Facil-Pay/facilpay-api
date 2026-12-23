@@ -99,6 +99,10 @@ export class PaymentLink {
   @Column()
   merchantId: string;
 
+  @Index('IDX_payment_links_storefrontId')
+  @Column({ type: 'uuid', nullable: true })
+  storefrontId: string | null = null;
+
   @CreateDateColumn()
   createdAt: Date;
 

@@ -6,9 +6,19 @@ import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
-  constructor(private reflector: Reflector) { super(); }
+  constructor(
+    private reflector: Reflector,
+    @Optional() private readonly oauth?: OAuthService,
+  ) {
+    super();
+  }
+
   canActivate(context: ExecutionContext) {
     if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [context.getHandler(), context.getClass()])) return true;
+    const authorization = context.switchToHttp().getRequest().headers?.authorization;
+    if (typeof authorization === 'string' && authorization.startsWith('Bearer fp_oauth_access_') && this.oauth) {
+      return this.authorizeOAuth(context, authorization.slice(7));
+    }
     return super.canActivate(context);
   }
 
