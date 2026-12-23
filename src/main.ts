@@ -6,12 +6,16 @@ import { AppLogger } from './modules/logger/logger.service';
 import { ValidationPipe, UnprocessableEntityException } from '@nestjs/common';
 import { CorsConfigService } from './modules/cors/cors-config.service';
 import { parseTrustedProxyList } from './modules/merchants/ip-utils';
+import { configureHttpTransport } from './common/middleware/http-transport';
 
 // Initialize tracing before app bootstrap
 initializeTracing();
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  // Nest's default body parsers are replaced by configureHttpTransport(), which
+  // applies REQUEST_BODY_LIMIT / AUTH_REQUEST_BODY_LIMIT and still exposes the
+  // raw request bytes as req.rawBody for webhook signature verification.
+  const app = await NestFactory.create(AppModule, { bodyParser: false });
 
   // Only trust X-Forwarded-For when the connecting peer is a known reverse
   // proxy. When TRUSTED_PROXY_IPS is unset (direct exposure) the header is
@@ -23,6 +27,10 @@ async function bootstrap() {
 
   const corsConfigService = app.get(CorsConfigService);
   app.enableCors(corsConfigService.getCorsOptions());
+
+  // Response compression + size-limited body parsing. Registered after CORS so
+  // 413 responses still carry CORS headers.
+  configureHttpTransport(app);
 
   // Configure global validation pipe
   app.useGlobalPipes(
@@ -53,7 +61,11 @@ async function bootstrap() {
       '- **Signed API keys**: Keys with `requireSignedRequests` require `X-FacilPay-Timestamp` and `X-FacilPay-Signature` using the separate one-time signing secret.\n\n' +
       '## Idempotency\n' +
       'Payment creation supports idempotency via the `Idempotency-Key` request header. ' +
-      'Keys are valid for 24 hours. Reusing a key with a different payload returns 409 Conflict.',
+      'Keys are valid for 24 hours. Reusing a key with a different payload returns 409 Conflict.\n\n' +
+      '## Request size limits and compression\n' +
+      'Request bodies are limited to `REQUEST_BODY_LIMIT` (default 100kb), or `AUTH_REQUEST_BODY_LIMIT` (default 16kb) on `/v1/auth` and `/v1/oauth` routes. ' +
+      'Oversized bodies return 413 Payload Too Large in the standard error format. ' +
+      'Responses of at least 1 KB are compressed with brotli or gzip when the client sends `Accept-Encoding`; Server-Sent Events are never compressed.',
     )
     .setVersion('1.0.0')
     .addServer('http://localhost:3000', 'Local development')

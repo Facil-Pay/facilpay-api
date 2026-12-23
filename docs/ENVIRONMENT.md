@@ -96,6 +96,20 @@ whether it is required in production.
 | `CORS_ALLOWED_ORIGINS` | Comma-separated allowed origins (empty disables CORS) | *(empty)* | No | `https://app.facilpay.com` |
 | `CORS_ALLOW_CREDENTIALS` | Allow credentials (`"true"`/`"false"`) | `false` | No | `true` |
 
+## Request bodies & compression
+
+| Variable | Description | Default | Required | Example |
+| --- | --- | --- | --- | --- |
+| `REQUEST_BODY_LIMIT` | Max JSON/form request body size for all routes except auth | `100kb` | No | `1mb` |
+| `AUTH_REQUEST_BODY_LIMIT` | Max request body size for `/v1/auth/*` and `/v1/oauth/*` | `16kb` | No | `8kb` |
+| `COMPRESSION_ENABLED` | Compress responses with brotli/gzip (`"false"` disables) | `true` | No | `false` |
+| `COMPRESSION_THRESHOLD` | Minimum response size in bytes before it is compressed | `1024` | No | `2048` |
+
+Sizes accept `b`, `kb`, `mb` or `gb` units; invalid values fall back to the
+default. Oversized bodies return `413` in the standard error format (see
+[API Conventions](./API_CONVENTIONS.md#request-size-limits)). Server-Sent Events
+are never compressed.
+
 ## Trusted reverse proxies
 
 | Variable | Description | Default | Required | Example |

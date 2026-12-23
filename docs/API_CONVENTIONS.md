@@ -214,10 +214,58 @@ Common status codes:
 - `403` — Forbidden (insufficient permissions)
 - `404` — Not Found
 - `409` — Conflict (e.g., duplicate idempotency key with different request)
+- `413` — Payload Too Large (request body exceeds the configured limit)
 - `422` — Unprocessable Entity (semantic validation failure)
 - `429` — Too Many Requests (rate limit exceeded)
 - `500` — Internal Server Error
 - `503` — Service Unavailable
+
+## Request Size Limits
+
+JSON and form-encoded request bodies are size-limited:
+
+| Routes | Limit | Env variable |
+| --- | --- | --- |
+| `/v1/auth/*`, `/v1/oauth/*` | `16kb` | `AUTH_REQUEST_BODY_LIMIT` |
+| All other routes | `100kb` | `REQUEST_BODY_LIMIT` |
+
+A body over the limit is rejected before it reaches the controller with `413`
+in the standard error format:
+
+```json
+{
+  "statusCode": 413,
+  "timestamp": "2026-12-23T10:00:00.000Z",
+  "path": "/v1/auth/login",
+  "message": "Request body exceeds the 16kb limit",
+  "error": "Payload Too Large",
+  "code": "payload_too_large"
+}
+```
+
+The raw request bytes are still kept for signature checks (inbound webhooks,
+signed API requests), so limits do not affect signature verification.
+
+## Response Compression
+
+Responses are compressed with brotli (`br`) or gzip when the client sends a
+matching `Accept-Encoding` header and the body is at least
+`COMPRESSION_THRESHOLD` bytes (default `1024`). Brotli is preferred when both
+are accepted equally.
+
+```bash
+curl --compressed https://api.facilpay.com/v1/payments?limit=100 \
+  -H "Authorization: Bearer sk_test_xxx"
+```
+
+Not compressed:
+- Server-Sent Events (`text/event-stream`, e.g. `GET /v1/payments/:id/events`), so events are delivered immediately
+- Binary content such as PDFs and images
+- Responses with `Cache-Control: no-transform`, `HEAD` requests, `204`/`304` responses
+
+Compressible responses carry `Vary: Accept-Encoding`. Set
+`COMPRESSION_ENABLED=false` to turn compression off (for example when a reverse
+proxy already compresses responses).
 
 ## Rate Limiting
 

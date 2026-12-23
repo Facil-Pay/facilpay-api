@@ -1,7 +1,7 @@
-import { Controller, Get, HttpException, HttpStatus, Req } from '@nestjs/common';
+import { Controller, Get, HttpException, HttpStatus, Req, Res } from '@nestjs/common';
 import { MetricsService } from './metrics.service';
 import { ConfigService } from '@nestjs/config';
-import { Request } from 'express';
+import { Request, Response } from 'express';
 
 @Controller('metrics')
 export class MetricsController {
@@ -11,8 +11,12 @@ export class MetricsController {
   ) {}
 
   @Get()
-  getMetrics(@Req() req: Request): string {
+  async getMetrics(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
     this.validateMetricsAccess(req);
+    res.setHeader('Content-Type', this.metricsService.getContentType());
     return this.metricsService.getMetrics();
   }
 
