@@ -1,5 +1,5 @@
-import '../payload-serializers/index';
-import { getSerializer, CURRENT_API_VERSION } from '../payload-serializers/registry';
+import './payload-serializers/index';
+import { getSerializer, CURRENT_API_VERSION } from './payload-serializers/registry';
 
 describe('Webhook payload versioning', () => {
   const event = 'payment.completed';

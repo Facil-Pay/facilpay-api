@@ -101,7 +101,7 @@ export class EmailService {
     refundId?: string;
     includeUnsubscribe?: boolean;
     locale?: string | null;
-  }): Promise<void> {
+  }, emailLogRepository: Repository<EmailLog>): Promise<void> {
     if (options.cc?.length || options.bcc?.length) return this.sendWithCopies(options);
     const locale = normalizeLocale(options.locale);
     const context: Record<string, any> = {

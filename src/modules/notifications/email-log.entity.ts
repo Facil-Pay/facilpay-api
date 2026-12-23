@@ -20,6 +20,9 @@ export enum EmailEventType {
   DISPUTE_DEADLINE_REMINDER = 'dispute_deadline_reminder',
   DISPUTE_ESCALATED = 'dispute_escalated',
   DISPUTE_RESPONSE_REMINDER = 'dispute_response_reminder',
+  API_KEY_EXPIRING = 'api_key_expiring',
+  DEPRECATED_ENDPOINT_USAGE = 'deprecated_endpoint_usage',
+  REPORT_DELIVERY_FAILED = 'report_delivery_failed',
 }
 
 export enum EmailLogStatus {
@@ -56,10 +59,10 @@ export class EmailLog {
   errorMessage: string | null = null;
 
   @Index()
-  @Column({ nullable: true })
+  @Column({ type: 'uuid', nullable: true })
   paymentId: string | null = null;
 
-  @Column({ nullable: true })
+  @Column({ type: 'uuid', nullable: true })
   refundId: string | null = null;
 
   /** Message-ID assigned when the email was handed to the provider. */

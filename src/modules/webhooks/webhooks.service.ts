@@ -28,7 +28,8 @@ import { UsersService } from '../users/users.service';
 import { ReplayWebhooksDto } from './dto/replay-webhooks.dto';
 import { ListWebhookDeliveriesDto } from './dto/list-webhook-deliveries.dto';
 import { PaginatedResult } from '../../common/interfaces/paginated-result.interface';
-import { WebhookReplay } from './entities/webhook-replay.entity';
+import { WebhookReplay, WebhookReplayStatus } from './entities/webhook-replay.entity';
+import { matchesFilter, parseFilter } from './event-filter';
 import { validateHeaders } from './header-security';
 import { validateDestination } from './aws-destination.service';
 import { DEFAULT_SIGNATURE_SCHEME } from './webhook-signing';
@@ -109,6 +110,7 @@ export class WebhooksService {
   async create(dto: CreateWebhookEndpointDto, merchantId: string): Promise<WebhookEndpoint> {
     validateDestination(dto);
     if (dto.headers !== undefined) validateHeaders(dto.headers);
+    if (dto.filter != null) parseFilter(dto.filter);
     const secret = `whsec_${randomBytes(32).toString('base64url')}`;
     const apiVersion = dto.apiVersion && isValidApiVersion(dto.apiVersion)
       ? dto.apiVersion
@@ -133,10 +135,15 @@ export class WebhooksService {
   ): Promise<WebhookEndpoint> {
     const endpoint = await this.findOwned(id, merchantId);
     if (dto.headers !== undefined) validateHeaders(dto.headers);
+    if (dto.filter != null) parseFilter(dto.filter);
     if (endpoint.disabledReason === 'rest_hook_gone' && dto.isActive) throw new BadRequestException('Create a new REST hook subscription after HTTP 410');
     if (endpoint.isRestHook && dto.destinationType && dto.destinationType !== 'http') throw new BadRequestException('REST hooks require HTTP destinations');
-    validateDestination({ ...endpoint, ...dto });
-    Object.assign(endpoint, dto);
+    // Omitted DTO fields exist as undefined and must not overwrite stored values.
+    const changes = Object.fromEntries(
+      Object.entries(dto).filter(([, value]) => value !== undefined),
+    );
+    validateDestination({ ...endpoint, ...changes });
+    Object.assign(endpoint, changes);
     const updated = await this.repo.save(endpoint);
     this.logger.info({ endpointId: id, merchantId }, 'Webhook endpoint updated');
     return updated;
@@ -229,6 +236,40 @@ export class WebhooksService {
         await this.dispatchEventToEndpoint(endpoint, payload);
       }
     }
+  }
+
+  private passesFilter(endpoint: WebhookEndpoint, payload: unknown): boolean {
+    if (!endpoint.filter) return true;
+    try {
+      return matchesFilter(parseFilter(endpoint.filter), payload);
+    } catch (error) {
+      // Filters are validated on save. If one stops parsing, an unwanted event beats a lost one.
+      this.logger.error(
+        { endpointId: endpoint.id, error },
+        'Stored webhook filter is invalid; delivering unfiltered',
+      );
+      return true;
+    }
+  }
+
+  private async recordSkippedDelivery(
+    endpoint: WebhookEndpoint,
+    payload: Record<string, any>,
+    replayId: string | null = null,
+  ): Promise<void> {
+    await this.deliveryRepo.save(
+      this.deliveryRepo.create({
+        endpointId: endpoint.id,
+        payload,
+        status: WebhookDeliveryStatus.SKIPPED,
+        lastError: 'Skipped by endpoint filter',
+        replayId,
+      }),
+    );
+    this.logger.info(
+      { endpointId: endpoint.id, event: payload.event },
+      'Webhook event skipped by endpoint filter',
+    );
   }
 
   async dispatchEventToEndpoint(endpoint: WebhookEndpoint, payload: any): Promise<void> {
@@ -420,12 +461,16 @@ export class WebhooksService {
         endpointId,
         merchantId,
         totalEvents: sourceDeliveries.length,
-        status: 'processing',
+        status: WebhookReplayStatus.PROCESSING,
         failureReason: null,
       }),
     );
 
     for (const source of sourceDeliveries) {
+      if (!this.passesFilter(endpoint, source.payload)) {
+        await this.recordSkippedDelivery(endpoint, source.payload, replay.id);
+        continue;
+      }
       const replayDelivery = await this.deliveryRepo.save(
         this.deliveryRepo.create({
           endpointId,
@@ -467,6 +512,7 @@ export class WebhooksService {
     pending: number;
     succeeded: number;
     failed: number;
+    skipped: number;
   }> {
     const replay = await this.replayRepo.findOneBy({ id: jobId });
     if (!replay) throw new NotFoundException(`Webhook replay ${jobId} not found`);
@@ -487,18 +533,20 @@ export class WebhooksService {
       (countByStatus.get(WebhookDeliveryStatus.FAILED) ?? 0) +
       (countByStatus.get(WebhookDeliveryStatus.DEAD_LETTER) ?? 0);
     const succeeded = countByStatus.get(WebhookDeliveryStatus.SUCCESS) ?? 0;
+    const skipped = countByStatus.get(WebhookDeliveryStatus.SKIPPED) ?? 0;
     const deadLetter = countByStatus.get(WebhookDeliveryStatus.DEAD_LETTER) ?? 0;
 
     return {
       jobId,
       status:
-        succeeded + deadLetter >= replay.totalEvents
+        succeeded + deadLetter + skipped >= replay.totalEvents
           ? 'completed'
           : replay.status,
       total: replay.totalEvents,
       pending,
       succeeded,
       failed,
+      skipped,
     };
   }
 

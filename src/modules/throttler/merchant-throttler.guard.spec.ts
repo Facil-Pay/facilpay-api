@@ -80,6 +80,12 @@ describe('MerchantThrottlerGuard', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
+    // Authentication happens elsewhere; attach the identity the guard reads.
+    app.use((req: any, _res: unknown, next: () => void) => {
+      if (req.headers.authorization === 'Bearer fake-jwt-token') req.user = { id: 'user-123' };
+      if (req.headers.authorization === 'ApiKey fake-api-key') req.apiKey = { userId: 'user-456' };
+      next();
+    });
     await app.init();
   });
 

@@ -258,6 +258,37 @@ When the limit is exceeded, the API returns `429 Too Many Requests`:
 
 See [MERCHANT_RATE_LIMITING.md](./MERCHANT_RATE_LIMITING.md) for per-merchant limits.
 
+## Batch Requests
+
+`POST /v1/batch` runs up to 20 requests in one call. See [BATCH_REQUESTS.md](./BATCH_REQUESTS.md).
+
+## Deprecated Endpoints
+
+Responses from an endpoint that will be removed carry these headers:
+
+```http
+Deprecation: @1796083200
+Sunset: Wed, 30 Jun 2027 23:59:59 GMT
+Link: <https://docs.facilpay.com/migrations/legacy>; rel="deprecation"; type="text/html", <https://docs.facilpay.com/migrations/legacy>; rel="sunset"; type="text/html"
+```
+
+- `Deprecation` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)) — when it became deprecated, as Unix seconds. `@0` means the date is not specified.
+- `Sunset` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)) — when it stops working
+- `Link` — the migration guide
+
+Calls are recorded per API key. Until the sunset date, merchants that called a deprecated endpoint in the last 7 days get an email listing the endpoints and keys involved, at most once a week. The endpoints are also marked as deprecated in the OpenAPI document.
+
+**For API developers:** add `@Deprecated` from `src/common/decorators` to the route handler. Invalid options stop the app at startup.
+
+```ts
+@Get('legacy')
+@Deprecated({
+  since: '2026-12-01', // optional
+  sunset: '2027-06-30T23:59:59Z',
+  link: 'https://docs.facilpay.com/migrations/legacy',
+})
+```
+
 ## Versioning
 
 All endpoints are prefixed with `/v1/`:

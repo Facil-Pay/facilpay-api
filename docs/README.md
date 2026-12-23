@@ -92,6 +92,9 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 ## Platform Features
 
 - [Idempotency](./IDEMPOTENCY.md) — Safe request retries with idempotency keys
+- [Batch Requests](./BATCH_REQUESTS.md) — Up to 20 API requests in one call
+- [Deprecated Endpoints](./API_CONVENTIONS.md#deprecated-endpoints) — Deprecation headers and notices
+- [Report Destinations](./REPORT_DESTINATIONS.md) — Scheduled reports by email, SFTP or S3
 
 ## Need Help?
 
