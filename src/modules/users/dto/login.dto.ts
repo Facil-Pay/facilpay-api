@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsEmail,
   IsString,
   IsNotEmpty,
@@ -56,11 +57,11 @@ export class LoginDto {
   deviceId?: string;
 
   @IsOptional()
-  @IsString()
+  @IsBoolean()
   @ApiPropertyOptional({
     description:
-      'reCAPTCHA token from the client. Required when CAPTCHA verification is enabled.',
-    example: '03AGdBq27X...',
+      'Send with twoFactorCode to trust this browser: on success a signed, httpOnly `fp_trusted_device` cookie is set and later logins from it skip 2FA for 30 days. Ignored when the merchant has disabled trusted devices.',
+    example: true,
   })
-  captchaToken?: string;
+  trustDevice?: boolean;
 }

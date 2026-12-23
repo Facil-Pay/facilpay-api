@@ -37,6 +37,9 @@ import { MagicLinkToken } from './entities/magic-link-token.entity';
 import { Session } from './entities/session.entity';
 import { GoogleOidcService } from './google-oidc.service';
 import { Sep10Service } from './sep10.service';
+import { TrustedDevice } from './entities/trusted-device.entity';
+import { TrustedDevicesService } from './trusted-devices.service';
+import { TrustedDevicesController } from './trusted-devices.controller';
 
 @Module({
   imports: [
@@ -57,6 +60,7 @@ import { Sep10Service } from './sep10.service';
       WebAuthnChallenge,
       LoginAlertActionToken,
       Session,
+      TrustedDevice,
     ]),
     AuditLogsModule,
     JwtModule.registerAsync({
@@ -68,7 +72,7 @@ import { Sep10Service } from './sep10.service';
       inject: [ConfigService],
     }),
   ],
-  controllers: [AuthController, SamlController],
+  controllers: [AuthController, SamlController, TrustedDevicesController],
   providers: [
     AuthService,
     SamlService,
@@ -76,6 +80,7 @@ import { Sep10Service } from './sep10.service';
     LoginAlertsService,
     GoogleOidcService,
     Sep10Service,
+    TrustedDevicesService,
     JwtStrategy,
     JwtAuthGuard,
     RolesGuard,
@@ -91,6 +96,7 @@ import { Sep10Service } from './sep10.service';
     AuthService,
     GoogleOidcService,
     Sep10Service,
+    TrustedDevicesService,
     MailService,
     JwtAuthGuard,
     RolesGuard,

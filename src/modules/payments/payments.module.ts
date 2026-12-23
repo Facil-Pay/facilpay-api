@@ -15,9 +15,7 @@ import { Refund } from './refund.entity';
 import { PaymentSplit } from './payment-split.entity';
 import { WebhookSignatureService } from './webhook-signature.service';
 import { WebhookGuard } from './webhook.guard';
-import { IdempotencyKey } from './idempotency.entity';
-import { IdempotencyService } from './idempotency.service';
-import { IdempotencyInterceptor } from './idempotency.interceptor';
+import { IdempotencyModule } from './idempotency.module';
 import { CurrencyConfigService } from './currency-config.service';
 import { CurrenciesController } from './currencies.controller';
 import { PaymentSseService } from './payment-sse.service';
@@ -38,8 +36,12 @@ import { DisputeEvidenceService } from './dispute-evidence.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { RecurringPayment } from './recurring-payment.entity';
 import { RecurringPaymentCharge } from './recurring-payment-charge.entity';
+import { RecurringPaymentItem } from './recurring-payment-item.entity';
 import { RecurringPaymentsService } from './recurring-payments.service';
 import { RecurringPaymentsController } from './recurring-payments.controller';
+import { Plan } from './plan.entity';
+import { PlansService } from './plans.service';
+import { PlansController } from './plans.controller';
 import { MerchantFeesController } from './merchant-fees.controller';
 import { InvoiceService } from './invoice.service';
 import { InvoiceReminder } from './invoice-reminder.entity';
@@ -65,7 +67,6 @@ import { PaymentVerificationLog } from './entities/payment-verification-log.enti
       Coupon,
       PaymentLink,
       Refund,
-      IdempotencyKey,
       PaymentSplit,
       MerchantFeeConfig,
       MerchantLimit,
@@ -73,11 +74,14 @@ import { PaymentVerificationLog } from './entities/payment-verification-log.enti
       DisputeEvidence,
       RecurringPayment,
       RecurringPaymentCharge,
+      RecurringPaymentItem,
+      Plan,
       SettlementAdjustment,
       InvoiceReminder,
       MerchantSettings,
       PaymentVerificationLog,
     ]),
+    IdempotencyModule,
     WebhooksModule,
     StellarModule,
     MerchantsModule,
@@ -96,6 +100,7 @@ import { PaymentVerificationLog } from './entities/payment-verification-log.enti
     PaymentQrController,
     DisputesController,
     RecurringPaymentsController,
+    PlansController,
     MerchantFeesController,
     RefundsController,
     TestModeController,
@@ -106,11 +111,10 @@ import { PaymentVerificationLog } from './entities/payment-verification-log.enti
     DisputeEvidenceService,
     WebhookSignatureService,
     WebhookGuard,
-    IdempotencyService,
-    IdempotencyInterceptor,
     CurrencyConfigService,
     PaymentSseService,
     RecurringPaymentsService,
+    PlansService,
     InvoiceService,
     InvoiceReminderService,
     TestnetOnlyGuard,

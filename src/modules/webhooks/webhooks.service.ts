@@ -6,13 +6,19 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { AppLogger } from '../logger/logger.service';
 import { Logger } from 'pino';
 import { WebhookEndpoint } from './entities/webhook-endpoint.entity';
 import { WebhookDelivery, WebhookDeliveryStatus } from './entities/webhook-delivery.entity';
-import { getSerializer, CURRENT_API_VERSION, isValidApiVersion } from './payload-serializers';
+import {
+  getSerializer,
+  CURRENT_API_VERSION,
+  DEFAULT_PAYLOAD_STYLE,
+  isValidApiVersion,
+  payloadEventType,
+} from './payload-serializers';
 import { CreateWebhookEndpointDto } from './dto/create-webhook-endpoint.dto';
 import { UpdateWebhookEndpointDto } from './dto/update-webhook-endpoint.dto';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -22,12 +28,16 @@ import { UsersService } from '../users/users.service';
 import { ReplayWebhooksDto } from './dto/replay-webhooks.dto';
 import { ListWebhookDeliveriesDto } from './dto/list-webhook-deliveries.dto';
 import { PaginatedResult } from '../../common/interfaces/paginated-result.interface';
-import { WebhookReplay } from './entities/webhook-replay.entity';
+import { WebhookReplay, WebhookReplayStatus } from './entities/webhook-replay.entity';
+import { matchesFilter, parseFilter } from './event-filter';
 import { validateHeaders } from './header-security';
 import { validateDestination } from './aws-destination.service';
 import { DEFAULT_SIGNATURE_SCHEME } from './webhook-signing';
 
 export const DEFAULT_SECRET_GRACE_PERIOD_HOURS = 24;
+
+/** Event name of a stored delivery: `event` in snapshots, `type` in thin payloads. */
+const DELIVERY_EVENT_SQL = "COALESCE(delivery.payload->>'event', delivery.payload->>'type')";
 
 export interface WebhookDeliveryView {
   id: string;
@@ -43,10 +53,9 @@ export interface WebhookDeliveryView {
 }
 
 function toDeliveryView(delivery: WebhookDelivery): WebhookDeliveryView {
-  const event: unknown = delivery.payload?.event;
   return {
     id: delivery.id,
-    eventType: typeof event === 'string' ? event : null,
+    eventType: payloadEventType(delivery.payload),
     status: delivery.status,
     attempts: delivery.attempts,
     responseCode: delivery.lastResponseCode,
@@ -101,11 +110,12 @@ export class WebhooksService {
   async create(dto: CreateWebhookEndpointDto, merchantId: string): Promise<WebhookEndpoint> {
     validateDestination(dto);
     if (dto.headers !== undefined) validateHeaders(dto.headers);
+    if (dto.filter != null) parseFilter(dto.filter);
     const secret = `whsec_${randomBytes(32).toString('base64url')}`;
     const apiVersion = dto.apiVersion && isValidApiVersion(dto.apiVersion)
       ? dto.apiVersion
       : CURRENT_API_VERSION;
-    const endpoint = this.repo.create({ ...dto, url: dto.url ?? '', destinationType: dto.destinationType ?? 'http', signatureScheme: dto.signatureScheme ?? DEFAULT_SIGNATURE_SCHEME, merchantId, secret, apiVersion });
+    const endpoint = this.repo.create({ ...dto, url: dto.url ?? '', destinationType: dto.destinationType ?? 'http', signatureScheme: dto.signatureScheme ?? DEFAULT_SIGNATURE_SCHEME, payloadStyle: dto.payloadStyle ?? DEFAULT_PAYLOAD_STYLE, merchantId, secret, apiVersion });
     const saved = await this.repo.save(endpoint);
     this.logger.info({ endpointId: saved.id, merchantId }, 'Webhook endpoint registered');
     return saved;
@@ -125,10 +135,15 @@ export class WebhooksService {
   ): Promise<WebhookEndpoint> {
     const endpoint = await this.findOwned(id, merchantId);
     if (dto.headers !== undefined) validateHeaders(dto.headers);
+    if (dto.filter != null) parseFilter(dto.filter);
     if (endpoint.disabledReason === 'rest_hook_gone' && dto.isActive) throw new BadRequestException('Create a new REST hook subscription after HTTP 410');
     if (endpoint.isRestHook && dto.destinationType && dto.destinationType !== 'http') throw new BadRequestException('REST hooks require HTTP destinations');
-    validateDestination({ ...endpoint, ...dto });
-    Object.assign(endpoint, dto);
+    // Omitted DTO fields exist as undefined and must not overwrite stored values.
+    const changes = Object.fromEntries(
+      Object.entries(dto).filter(([, value]) => value !== undefined),
+    );
+    validateDestination({ ...endpoint, ...changes });
+    Object.assign(endpoint, changes);
     const updated = await this.repo.save(endpoint);
     this.logger.info({ endpointId: id, merchantId }, 'Webhook endpoint updated');
     return updated;
@@ -192,14 +207,14 @@ export class WebhooksService {
   async sendTest(id: string, merchantId: string): Promise<{ delivered: boolean; statusCode: number | null; error: string | null }> {
     const endpoint = await this.findOwned(id, merchantId);
 
-    const payload = {
-      event: 'test',
-      timestamp: new Date().toISOString(),
-      data: {
-        message: 'This is a test event from FacilPay',
-        endpointId: endpoint.id,
-      },
+    const data = {
+      message: 'This is a test event from FacilPay',
+      endpointId: endpoint.id,
     };
+    const payload =
+      endpoint.payloadStyle === 'thin'
+        ? getSerializer(endpoint.apiVersion ?? CURRENT_API_VERSION).serializeThin('test', data)
+        : { event: 'test', timestamp: new Date().toISOString(), data };
 
     await this.dispatchEventToEndpoint(endpoint, payload);
 
@@ -208,14 +223,53 @@ export class WebhooksService {
 
   async dispatchEventToMerchant(merchantId: string, event: string, data: any, eventId?: string): Promise<void> {
     const endpoints = await this.repo.find({ where: { merchantId, isActive: true } });
+    // Thin payloads always need an id; share it so every endpoint sees the same event.
+    const thinEventId = eventId ?? randomUUID();
 
     for (const endpoint of endpoints) {
       if (endpoint.events.includes(event as any)) {
         const serializer = getSerializer(endpoint.apiVersion ?? CURRENT_API_VERSION);
-        const payload = serializer.serialize(event, data, eventId);
+        const payload =
+          endpoint.payloadStyle === 'thin'
+            ? serializer.serializeThin(event, data, thinEventId)
+            : serializer.serialize(event, data, eventId);
         await this.dispatchEventToEndpoint(endpoint, payload);
       }
     }
+  }
+
+  private passesFilter(endpoint: WebhookEndpoint, payload: unknown): boolean {
+    if (!endpoint.filter) return true;
+    try {
+      return matchesFilter(parseFilter(endpoint.filter), payload);
+    } catch (error) {
+      // Filters are validated on save. If one stops parsing, an unwanted event beats a lost one.
+      this.logger.error(
+        { endpointId: endpoint.id, error },
+        'Stored webhook filter is invalid; delivering unfiltered',
+      );
+      return true;
+    }
+  }
+
+  private async recordSkippedDelivery(
+    endpoint: WebhookEndpoint,
+    payload: Record<string, any>,
+    replayId: string | null = null,
+  ): Promise<void> {
+    await this.deliveryRepo.save(
+      this.deliveryRepo.create({
+        endpointId: endpoint.id,
+        payload,
+        status: WebhookDeliveryStatus.SKIPPED,
+        lastError: 'Skipped by endpoint filter',
+        replayId,
+      }),
+    );
+    this.logger.info(
+      { endpointId: endpoint.id, event: payload.event },
+      'Webhook event skipped by endpoint filter',
+    );
   }
 
   async dispatchEventToEndpoint(endpoint: WebhookEndpoint, payload: any): Promise<void> {
@@ -388,7 +442,7 @@ export class WebhooksService {
       .andWhere('delivery.createdAt <= :to', { to })
       .andWhere('delivery.replayId IS NULL');
     if (dto.eventTypes?.length) {
-      query.andWhere("delivery.payload->>'event' IN (:...eventTypes)", {
+      query.andWhere(`${DELIVERY_EVENT_SQL} IN (:...eventTypes)`, {
         eventTypes: dto.eventTypes,
       });
     }
@@ -407,12 +461,16 @@ export class WebhooksService {
         endpointId,
         merchantId,
         totalEvents: sourceDeliveries.length,
-        status: 'processing',
+        status: WebhookReplayStatus.PROCESSING,
         failureReason: null,
       }),
     );
 
     for (const source of sourceDeliveries) {
+      if (!this.passesFilter(endpoint, source.payload)) {
+        await this.recordSkippedDelivery(endpoint, source.payload, replay.id);
+        continue;
+      }
       const replayDelivery = await this.deliveryRepo.save(
         this.deliveryRepo.create({
           endpointId,
@@ -454,6 +512,7 @@ export class WebhooksService {
     pending: number;
     succeeded: number;
     failed: number;
+    skipped: number;
   }> {
     const replay = await this.replayRepo.findOneBy({ id: jobId });
     if (!replay) throw new NotFoundException(`Webhook replay ${jobId} not found`);
@@ -474,18 +533,20 @@ export class WebhooksService {
       (countByStatus.get(WebhookDeliveryStatus.FAILED) ?? 0) +
       (countByStatus.get(WebhookDeliveryStatus.DEAD_LETTER) ?? 0);
     const succeeded = countByStatus.get(WebhookDeliveryStatus.SUCCESS) ?? 0;
+    const skipped = countByStatus.get(WebhookDeliveryStatus.SKIPPED) ?? 0;
     const deadLetter = countByStatus.get(WebhookDeliveryStatus.DEAD_LETTER) ?? 0;
 
     return {
       jobId,
       status:
-        succeeded + deadLetter >= replay.totalEvents
+        succeeded + deadLetter + skipped >= replay.totalEvents
           ? 'completed'
           : replay.status,
       total: replay.totalEvents,
       pending,
       succeeded,
       failed,
+      skipped,
     };
   }
 
@@ -512,7 +573,7 @@ export class WebhooksService {
       query.andWhere('delivery.status = :status', { status: dto.status });
     }
     if (dto.eventType) {
-      query.andWhere("delivery.payload->>'event' = :eventType", {
+      query.andWhere(`${DELIVERY_EVENT_SQL} = :eventType`, {
         eventType: dto.eventType,
       });
     }

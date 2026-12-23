@@ -155,6 +155,26 @@ export class CouponsService {
   }
 
   /**
+   * Validates a coupon for a recurring payment plan. Coupons restricted to
+   * specific payment links are rejected since recurring plans are not links.
+   */
+  async validateForRecurringPayment(
+    merchantId: string,
+    code: string,
+    currency: string,
+  ): Promise<Coupon> {
+    const coupon = await this.repository.findOneBy({
+      merchantId,
+      code: code.trim().toUpperCase(),
+    });
+    assertCouponUsable(coupon, null, currency);
+    if (coupon.applicableLinkIds && coupon.applicableLinkIds.length > 0) {
+      throw new UnprocessableEntityException('Coupon is restricted to specific payment links');
+    }
+    return coupon;
+  }
+
+  /**
    * Atomically counts one redemption, re-checking that the coupon is still
    * active, unexpired and under its limit. Throws if it no longer is.
    */

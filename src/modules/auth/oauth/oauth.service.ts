@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { DataSource, EntityManager, IsNull, Repository } from 'typeorm';
 import { OAuthClient, OAuthCredential, OAuthGrant } from './oauth.entity';
-import { ApproveOAuthDto, OAuthAuthorizationDto, OAuthTokenDto, RegisterOAuthAppDto } from './oauth.dto';
+import { ApproveOAuthDto, DEVICE_CODE_GRANT_TYPE, OAuthAuthorizationDto, OAuthTokenDto, RegisterOAuthAppDto } from './oauth.dto';
 import { UsersService } from '../../users/users.service';
 import { GRANULAR_SCOPE_PATTERN } from '../../api-keys/scopes';
 
@@ -74,6 +74,8 @@ export class OAuthService {
   }
 
   async exchange(dto: OAuthTokenDto) {
+    if (dto.grant_type === DEVICE_CODE_GRANT_TYPE) throw new BadRequestException('Use OAuthDeviceService for the device_code grant');
+    if (!dto.client_secret) throw new UnauthorizedException('Invalid OAuth client');
     const client = await this.clients.createQueryBuilder('client').addSelect('client.secretHash')
       .where('client.id = :id AND client.isActive = true', { id: dto.client_id }).getOne();
     const actual = Buffer.from(hashOAuthToken(dto.client_secret), 'hex');
@@ -104,7 +106,8 @@ export class OAuthService {
     });
   }
 
-  private async issue(manager: EntityManager, grant: OAuthGrant) {
+  /** Issues a fresh access/refresh token pair for a grant. Shared with the device authorization flow. */
+  async issue(manager: EntityManager, grant: OAuthGrant) {
     const access = opaque('access');
     const refresh = opaque('refresh');
     for (const [kind, raw, lifetime] of [['access', access, 3600_000], ['refresh', refresh, 30 * 86400_000]] as const) {

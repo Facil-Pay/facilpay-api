@@ -89,8 +89,9 @@ export class Sep10Service {
       throw new BadRequestException('homeDomain does not match the server home domain');
     }
 
-    const nonce = randomBytes(32).toString('hex');
-    const value = `${effectiveHomeDomain} auth:${nonce}`;
+    // SEP-10 manageData value is the nonce only: 48 random bytes as base64 is exactly 64 bytes.
+    const nonce = randomBytes(48).toString('base64');
+    const value = nonce;
     if (Buffer.byteLength(value, 'utf8') > 64) {
       throw new BadRequestException('Challenge value exceeds 64 bytes');
     }

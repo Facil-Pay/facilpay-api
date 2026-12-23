@@ -1,8 +1,10 @@
 import { MerchantSettings } from './entities/merchant-settings.entity';
 import { UpdateSettingsDto } from './dto/update-settings.dto';
-import { Injectable, BadRequestException, ConflictException } from '@nestjs/common';
+import { Injectable, BadRequestException, ConflictException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { randomBytes } from 'crypto';
 import { promises as dnsPromises } from 'dns';
 import { MerchantDomain } from './entities/merchant-domain.entity';
 import { validateMemoTemplate } from '../stellar/sep7.util';
@@ -18,6 +20,8 @@ import { IpAllowlistBlockedException } from './ip-allowlist-blocked.exception';
 import { isIpAllowed } from './ip-utils';
 import { AuditLogsService, RecordAuditLogParams } from '../audit-logs/audit-logs.service';
 import { ActorType } from '../audit-logs/audit-log.entity';
+import { StorefrontsService } from './storefronts.service';
+import { UpdateBrandingDto } from './dto/update-branding.dto';
 
 @Injectable()
 export class MerchantsService {
@@ -38,14 +42,41 @@ export class MerchantsService {
     private readonly settingsRepo: Repository<MerchantSettings>,
     @InjectRepository(MerchantDomain)
     private readonly domainRepo: Repository<MerchantDomain>,
+    @Optional()
+    private readonly storefrontsService?: StorefrontsService,
   ) {}
 
   private readonly defaultHostedHost = process.env.DEFAULT_HOSTED_CHECKOUT_HOST || 'pay.stellarpay.io';
   private readonly domainTxtPrefix = '_stellarpay-verification';
-=======
-
   async getSettings(merchantId: string): Promise<MerchantSettings | null> {
     return this.settingsRepo.findOneBy({ merchantId });
+  }
+
+  async getBranding(merchantId: string): Promise<object> {
+    if (!this.storefrontsService) {
+      throw new Error('StorefrontsService is not available');
+    }
+    return {
+      merchantId,
+      ...(await this.storefrontsService.getBranding(merchantId)),
+    };
+  }
+
+  async getBrandingWithDefaults(
+    merchantId: string,
+    storefrontId?: string | null,
+  ) {
+    if (!this.storefrontsService) {
+      throw new Error('StorefrontsService is not available');
+    }
+    return this.storefrontsService.getBranding(merchantId, storefrontId);
+  }
+
+  async upsertBranding(merchantId: string, dto: UpdateBrandingDto) {
+    if (!this.storefrontsService) {
+      throw new Error('StorefrontsService is not available');
+    }
+    return this.storefrontsService.updateDefaultBranding(merchantId, dto);
   }
 
   async upsertSettings(merchantId: string, dto: UpdateSettingsDto): Promise<MerchantSettings> {
@@ -73,19 +104,35 @@ export class MerchantsService {
    * Registers a custom domain for the merchant and returns the TXT verification record.
    * A domain can belong to only one merchant.
    */
-  async registerDomain(merchantId: string, domain: string): Promise<MerchantDomain> {
+  async registerDomain(
+    merchantId: string,
+    domain: string,
+    storefrontId?: string,
+  ): Promise<MerchantDomain> {
     const normalized = domain.trim().toLowerCase();
+    const resolvedStorefrontId = this.storefrontsService
+      ? await this.storefrontsService.resolveStorefrontId(merchantId, storefrontId)
+      : storefrontId ?? null;
     const existing = await this.domainRepo.findOneBy({ domain: normalized });
-    if (existing && existing.merchantId !== merchantId) {
-      throw new ConflictException(`Domain ${normalized} is already registered by another merchant`);
+    if (
+      existing &&
+      (existing.merchantId !== merchantId ||
+        (existing.storefrontId && existing.storefrontId !== resolvedStorefrontId))
+    ) {
+      throw new ConflictException(`Domain ${normalized} is already registered`);
     }
     if (existing) {
+      if (!existing.storefrontId && resolvedStorefrontId) {
+        existing.storefrontId = resolvedStorefrontId;
+        return this.domainRepo.save(existing);
+      }
       return existing;
     }
 
-    const verificationToken = `stellarpay-verify-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+    const verificationToken = `stellarpay-verify-${randomBytes(18).toString('hex')}`;
     const record = this.domainRepo.create({
       merchantId,
+      storefrontId: resolvedStorefrontId,
       domain: normalized,
       verificationToken,
       verified: false,
@@ -114,6 +161,7 @@ export class MerchantsService {
   /**
    * Checks DNS TXT records for all pending domains and marks them verified when the token matches.
    */
+  @Cron(CronExpression.EVERY_5_MINUTES)
   async verifyPendingDomains(): Promise<MerchantDomain[]> {
     const pending = await this.domainRepo.find({ where: { verified: false } });
     const verified: MerchantDomain[] = [];
@@ -138,12 +186,14 @@ export class MerchantsService {
   /**
    * Returns the first verified custom domain host for the merchant, or the default host.
    */
-  async resolveHostedHost(merchantId: string): Promise<string> {
-    const verified = await this.domainRepo.findOne({
-      where: { merchantId, verified: true },
-      order: { createdAt: 'ASC' },
-    });
-    return verified?.domain ?? this.defaultHostedHost;
+  async resolveHostedHost(
+    merchantId: string,
+    storefrontId?: string | null,
+  ): Promise<string> {
+    if (!this.storefrontsService) {
+      throw new Error('StorefrontsService is not available');
+    }
+    return this.storefrontsService.resolveHostedHost(merchantId, storefrontId);
   }
 
   async upsertGeoRestrictions(

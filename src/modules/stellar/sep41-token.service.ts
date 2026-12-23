@@ -6,12 +6,12 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { Repository } from 'typeorm';
 import { Payment, PaymentStatus } from '../payments/payment.entity';
 import { Sep41Token } from './entities/sep41-token.entity';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 interface SorobanEvent {
   contractId?: StellarSdk.Contract;
@@ -126,7 +126,7 @@ export class Sep41TokenService implements OnModuleInit {
     await this.tokenRepository.save(token);
   }
 
-  @Cron('*/10 * * * * *')
+  @SingletonCron('*/10 * * * * *')
   async pollTokenTransfers(): Promise<void> {
     if (this.polling || !this.merchantAccountId) return;
     this.polling = true;

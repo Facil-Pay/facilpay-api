@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { ExportsController } from './exports.controller';
+import { PayoutReconciliationService } from '../payouts/payout-reconciliation.service';
+import { PayoutsModule } from '../payouts/payouts.module';
 import { DatabaseExportsSource, ExportsService } from './exports.service';
 
 /**
@@ -16,14 +18,19 @@ import { DatabaseExportsSource, ExportsService } from './exports.service';
  * and remains available for small ranges.
  */
 @Module({
+  imports: [PayoutsModule],
   controllers: [ExportsController],
   providers: [
     {
       provide: ExportsService,
-      inject: [DataSource, ConfigService],
-      useFactory: (dataSource: DataSource, configService: ConfigService) =>
+      inject: [DataSource, ConfigService, PayoutReconciliationService],
+      useFactory: (
+        dataSource: DataSource,
+        configService: ConfigService,
+        payoutReconciliation: PayoutReconciliationService,
+      ) =>
         new ExportsService({
-          source: new DatabaseExportsSource(dataSource),
+          source: new DatabaseExportsSource(dataSource, payoutReconciliation),
           connection: {
             host: configService.get('REDIS_HOST', 'localhost'),
             port: Number(configService.get('REDIS_PORT', '6379')),

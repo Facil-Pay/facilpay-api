@@ -47,6 +47,9 @@ import { User } from '../users/user.entity';
 import { PaginatedResult } from '../../common/interfaces/paginated-result.interface';
 import { CustomerPortalService } from './customer-portal.service';
 import { RequireScope } from '../api-keys/decorators/require-scope.decorator';
+import { entityFields, SparseFields } from '../../common/decorators/sparse-fields.decorator';
+
+const CUSTOMER_FIELDS = [...entityFields(Customer), 'metadata.*'];
 
 @ApiTags('customers')
 @ApiBearerAuth('bearer')
@@ -80,6 +83,7 @@ export class CustomersController {
   }
 
   @Get()
+  @SparseFields(...CUSTOMER_FIELDS)
   @RequireScope('customers:read')
   @ApiOperation({
     summary: 'List customers',
@@ -119,6 +123,7 @@ export class CustomersController {
   }
 
   @Get(':id')
+  @SparseFields(...CUSTOMER_FIELDS)
   @RequireScope('customers:read')
   @ApiOperation({ summary: 'Get a customer by ID' })
   @ApiParam({ name: 'id', description: 'Customer UUID' })

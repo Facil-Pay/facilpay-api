@@ -13,6 +13,7 @@ import { extractClientIp, parseTrustedProxyList } from '../merchants/ip-utils';
 import { REQUIRE_SCOPE_KEY } from './decorators/require-scope.decorator';
 import { UsersService } from '../users/users.service';
 import { verifySignedRequest } from './request-signing';
+import { getBatchContext } from '../../common/batch/batch-context';
 import { OAuthService } from '../auth/oauth/oauth.service';
 
 @Injectable()
@@ -48,6 +49,11 @@ export class ApiKeyAuthGuard implements CanActivate {
     }
 
     const apiKey = await this.apiKeysService.validateKey(plaintext, extractClientIp(request, this.trustedProxies));
+    // The signature on a batch call covers its sub-requests; they carry none of their own.
+    if (apiKey.requireSignedRequests && !getBatchContext(request)?.signatureVerified) {
+      verifySignedRequest(request, apiKey.signingSecretEncrypted);
+    }
+    delete (apiKey as Partial<typeof apiKey>).signingSecretEncrypted;
     await this.usersService.assertMerchantActive(apiKey.userId);
     request.apiKey = apiKey;
     request.user = { id: apiKey.userId };
