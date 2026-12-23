@@ -19,6 +19,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 - [Refunds](./REFUNDS.md) — Issuing full and partial refunds
 - [Disputes](./DISPUTES.md) — Handling payment disputes and chargebacks
 - [Unmatched Transactions](./UNMATCHED_TRANSACTIONS.md) — Reconciling blockchain transactions
+- [Test Mode](./TEST_MODE.md) — Simulating payment outcomes on testnet
 
 ### Invoicing and Billing
 
@@ -53,6 +54,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 ## Authentication and Security
 
 - [Sessions](./SESSIONS.md) — User authentication and session management
+- [Auth Providers](./AUTH_PROVIDERS.md) — Sign in with Google and SEP-10 wallet login
 - [Two-Factor Authentication](./TWO_FACTOR_AUTH.md) — TOTP and backup codes
 - [WebAuthn](./WEBAUTHN.md) — Passwordless authentication with hardware keys
 - [Password Reset](./PASSWORD_RESET.md) — Secure password recovery flow
@@ -67,6 +69,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 ## Integrations and Webhooks
 
 - [Webhooks](./WEBHOOKS.md) — Event notifications to merchant endpoints
+- [Webhook Ed25519 Signatures](./WEBHOOKS.md#ed25519-signatures) — Public-key signatures and the public-keys endpoint
 - [Webhook Health](./webhook-health-and-passwordless.md) — Monitoring webhook delivery
 - [Events](./EVENTS.md) — Event types and payloads
 - [Notifications](./NOTIFICATIONS.md) — Email and in-app notifications

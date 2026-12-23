@@ -62,6 +62,7 @@ POST /v1/webhooks
 | -------- | ---------- | -------- | -------------------------------------------------------- |
 | `url`    | `string`   | Yes      | HTTPS URL that will receive POST requests                |
 | `events` | `string[]` | Yes      | One or more supported event types to subscribe to        |
+| `signatureScheme` | `string` | No | `hmac-sha256` (default) or `ed25519`. See [Choosing a Signature Scheme](#choosing-a-signature-scheme) |
 
 **Response — `201 Created`**
 
@@ -139,6 +140,7 @@ Update the URL, event subscriptions, or active status. All fields are optional �
 | `url`      | `string`   | No       | New HTTPS URL                                       |
 | `events`   | `string[]` | No       | Replacement set of event subscriptions               |
 | `isActive` | `boolean`  | No       | Enable or disable without deleting                  |
+| `signatureScheme` | `string` | No    | Switch between `hmac-sha256` and `ed25519` signing  |
 
 **Response — `200 OK`**
 
@@ -437,11 +439,19 @@ Every delivery includes these headers:
 | ----------------------- | ------------------------------------------------------------------------------- |
 | `Content-Type`          | Always `application/json`                                                       |
 | `X-FacilPay-Event`      | The event name (e.g. `payment.completed`)                                       |
-| `X-FacilPay-Signature`  | Hex-encoded HMAC-SHA256 of the raw JSON body, keyed with the endpoint's `secret`. During a [secret rotation](#rotate-signing-secret) grace period: two comma-separated digests, new secret first |
+| `X-FacilPay-Signature`  | Depends on the endpoint's `signatureScheme`. `hmac-sha256` (default): hex-encoded HMAC-SHA256 of the raw JSON body, keyed with the endpoint's `secret`; during a [secret rotation](#rotate-signing-secret) grace period, two comma-separated digests, new secret first. `ed25519`: `t=<unix seconds>,kid=<key id>,ed25519=<base64url signature>` — see [Ed25519 Signatures](#ed25519-signatures) |
+| `X-FacilPay-Api-Version` | Payload version of the endpoint (e.g. `2026-09-01`)                           |
 
 ## Signature Verification
 
-FacilPay signs every delivery so you can verify that it came from us and wasn't tampered with.
+FacilPay signs every delivery so you can verify that it came from us and wasn't tampered with. Each endpoint uses one of two schemes, set by its `signatureScheme` field:
+
+| `signatureScheme`        | Signed with                                         | Verify with                                                        |
+| ------------------------ | --------------------------------------------------- | ------------------------------------------------------------------ |
+| `hmac-sha256` (default)  | The endpoint's own `secret` (`whsec_...`)           | The same secret (shared)                                           |
+| `ed25519`                | A platform-wide Ed25519 private key                 | The public keys from [`GET /v1/webhooks/public-keys`](#fetching-public-keys) |
+
+The rest of this section describes `hmac-sha256`. For `ed25519`, see [Ed25519 Signatures](#ed25519-signatures).
 
 ### How It Works
 
@@ -510,6 +520,270 @@ def verify_webhook(raw_body: bytes, signature_header: str, secret: str) -> bool:
 ```
 
 > **Security note:** Always use constant-time comparison (`crypto.timingSafeEqual` / `hmac.compare_digest`) to prevent timing attacks. Do **not** use `===` or `==` for signature comparison.
+
+## Ed25519 Signatures
+
+With the `ed25519` scheme, FacilPay signs deliveries with an asymmetric platform key. Receivers verify with a **public** key, so there is no per-endpoint secret to store or leak, and a compromised receiver cannot forge deliveries. Signatures also carry a timestamp, which lets receivers reject replayed deliveries.
+
+Ed25519 applies to `http` destinations only. SQS and EventBridge destinations are not signed.
+
+### Choosing a Signature Scheme
+
+Pick the scheme per endpoint with `signatureScheme` when you register it:
+
+```bash
+curl -X POST https://api.facilpay.com/v1/webhooks \
+  -H "Authorization: Bearer <jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://merchant.example.com/webhooks",
+    "events": ["payment.completed"],
+    "signatureScheme": "ed25519"
+  }'
+```
+
+or switch an existing endpoint:
+
+```bash
+curl -X PATCH https://api.facilpay.com/v1/webhooks/<endpoint-id> \
+  -H "Authorization: Bearer <jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{ "signatureScheme": "ed25519" }'
+```
+
+Accepted values are `hmac-sha256` (default when omitted) and `ed25519`; anything else is rejected by request validation (`422`). The endpoint's `signatureScheme` is returned with the endpoint object. The switch applies to the next delivery attempt, including retries of earlier events, so deploy the Ed25519 verifier on your receiver **before** switching.
+
+The endpoint still gets a `secret` with the `ed25519` scheme, but it is not used to sign deliveries.
+
+### Header Format
+
+```
+X-FacilPay-Signature: t=1795000000,kid=whk_3f9a1c2b7d4e5f60,ed25519=Zm9vYmFy...
+```
+
+| Part      | Description                                                                 |
+| --------- | --------------------------------------------------------------------------- |
+| `t`       | Unix timestamp (seconds) at which the delivery attempt was signed           |
+| `kid`     | ID of the platform key that signed it (`whk_` + 16 hex characters)          |
+| `ed25519` | Ed25519 signature, **base64url** encoded without padding                    |
+
+The signed message is the UTF-8 string `<t>.<raw body>` — the timestamp, a literal `.`, then the exact request body bytes:
+
+```
+1795000000.{"event":"payment.completed","data":{...}}
+```
+
+Every attempt (including retries) is signed again with a fresh `t`.
+
+### Fetching Public Keys
+
+```
+GET /v1/webhooks/public-keys
+```
+
+Public and unauthenticated. Returns the key that currently signs deliveries plus any rotated-out keys still inside their grace period:
+
+```bash
+curl https://api.facilpay.com/v1/webhooks/public-keys
+```
+
+**Response — `200 OK`**
+
+```json
+{
+  "keys": [
+    {
+      "kid": "whk_3f9a1c2b7d4e5f60",
+      "algorithm": "ed25519",
+      "status": "active",
+      "publicKey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n-----END PUBLIC KEY-----\n",
+      "createdAt": "2026-11-20T10:00:00.000Z",
+      "expiresAt": null
+    }
+  ]
+}
+```
+
+| Field          | Description                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------------- |
+| `kid`          | Key ID. Match it against `kid` in `X-FacilPay-Signature`                                     |
+| `algorithm`    | Always `ed25519`                                                                             |
+| `status`       | `active` — signs new deliveries. `retiring` — rotated out, still valid until `expiresAt`     |
+| `publicKey`    | Raw 32-byte public key, base64url (the JWK `x` value)                                        |
+| `publicKeyPem` | The same key as an SPKI PEM                                                                  |
+| `createdAt`    | When the key was generated                                                                   |
+| `expiresAt`    | `null` for the active key; for a retiring key, when it stops being published                 |
+
+The first key is generated automatically the first time an `ed25519` delivery is signed, so the list is empty until then.
+
+### Key Rotation
+
+Platform admins rotate the signing key with:
+
+```
+POST /v1/webhooks/public-keys/rotate
+```
+
+```bash
+curl -X POST https://api.facilpay.com/v1/webhooks/public-keys/rotate \
+  -H "Authorization: Bearer <admin-jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{ "gracePeriodHours": 72 }'
+```
+
+| Field              | Type      | Required | Description                                                                                         |
+| ------------------ | --------- | -------- | --------------------------------------------------------------------------------------------------- |
+| `gracePeriodHours` | `integer` | No       | 0–720. How long the outgoing key stays published as `retiring`. Defaults to `WEBHOOK_SIGNING_KEY_GRACE_PERIOD_HOURS` (72). `0` unpublishes it immediately |
+
+Returns `200` with the same `{ "keys": [...] }` body as the list endpoint, new key first. Requires the `ADMIN` role (`401` without a JWT, `403` for other roles).
+
+After a rotation a new key signs deliveries right away (API instances may keep using the old key for up to a minute while their cached copy expires), and the old key stays in the list as `retiring` until `expiresAt`. Receivers should therefore:
+
+1. **Cache keys by `kid`.** Fetch `GET /v1/webhooks/public-keys` at startup and keep a `kid → key` map.
+2. **Refetch on an unknown `kid`.** If a delivery names a `kid` you don't have, refetch the list once and retry the lookup. Rate-limit refetches (for example at most once a minute) so forged headers cannot make you hammer the endpoint.
+3. **Never pin a single key.** Accept any `kid` that is in the published list.
+4. **Keep the list fresh.** Refresh it periodically (for example hourly) so retiring keys drop out after `expiresAt`.
+
+### Verification Steps
+
+1. Read the **raw** request body; do not re-serialize parsed JSON.
+2. Parse `X-FacilPay-Signature` into `t`, `kid` and `ed25519`. Reject if any part is missing.
+3. Reject if `|now - t|` is more than **300 seconds** (the tolerance FacilPay recommends).
+4. Look up the public key for `kid`.
+5. Verify the base64url-decoded signature over `<t>.<raw body>` with that key.
+
+### Verifying Ed25519 in Node.js
+
+Uses only the built-in `crypto` module (Node 16+) and the global `fetch` (Node 18+).
+
+```javascript
+const crypto = require('crypto');
+const express = require('express');
+
+const TOLERANCE_SECONDS = 300;
+let keys = new Map(); // kid -> KeyObject
+let lastFetch = 0;
+
+async function refreshKeys() {
+  if (Date.now() - lastFetch < 60_000) return; // at most once a minute
+  lastFetch = Date.now();
+  const res = await fetch('https://api.facilpay.com/v1/webhooks/public-keys');
+  const { keys: list } = await res.json();
+  keys = new Map(list.map((k) => [k.kid, crypto.createPublicKey(k.publicKeyPem)]));
+}
+
+function parseHeader(header) {
+  const parts = Object.fromEntries(
+    String(header || '')
+      .split(',')
+      .map((part) => {
+        const i = part.indexOf('=');
+        return [part.slice(0, i).trim(), part.slice(i + 1).trim()];
+      }),
+  );
+  const t = Number(parts.t);
+  if (!Number.isInteger(t) || !parts.kid || !parts.ed25519) return null;
+  return { t, kid: parts.kid, signature: parts.ed25519 };
+}
+
+async function verifyEd25519Webhook(rawBody, header) {
+  const parsed = parseHeader(header);
+  if (!parsed) return false;
+  if (Math.abs(Math.floor(Date.now() / 1000) - parsed.t) > TOLERANCE_SECONDS) return false;
+
+  if (!keys.has(parsed.kid)) await refreshKeys();
+  const publicKey = keys.get(parsed.kid);
+  if (!publicKey) return false;
+
+  try {
+    return crypto.verify(
+      null, // Ed25519 takes no digest algorithm
+      Buffer.from(`${parsed.t}.${rawBody}`, 'utf8'),
+      publicKey,
+      Buffer.from(parsed.signature, 'base64url'),
+    );
+  } catch {
+    return false;
+  }
+}
+
+const app = express();
+app.post('/webhooks', express.text({ type: 'application/json' }), async (req, res) => {
+  if (!(await verifyEd25519Webhook(req.body, req.headers['x-facilpay-signature']))) {
+    return res.status(401).send('Invalid signature');
+  }
+  // Process the event...
+  res.status(200).send('OK');
+});
+```
+
+### Verifying Ed25519 in Python
+
+Uses the [`cryptography`](https://cryptography.io/) and [`requests`](https://requests.readthedocs.io/) packages.
+
+```python
+import base64
+import time
+
+import requests
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
+
+PUBLIC_KEYS_URL = "https://api.facilpay.com/v1/webhooks/public-keys"
+TOLERANCE_SECONDS = 300
+_keys = {}
+_last_fetch = 0.0
+
+
+def _refresh_keys() -> None:
+    global _keys, _last_fetch
+    if time.time() - _last_fetch < 60:  # at most once a minute
+        return
+    _last_fetch = time.time()
+    data = requests.get(PUBLIC_KEYS_URL, timeout=10).json()
+    _keys = {k["kid"]: load_pem_public_key(k["publicKeyPem"].encode()) for k in data["keys"]}
+
+
+def _b64url_decode(value: str) -> bytes:
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+def verify_ed25519_webhook(raw_body: bytes, header: str) -> bool:
+    try:
+        parts = dict(part.strip().split("=", 1) for part in header.split(","))
+        timestamp = int(parts["t"])
+        kid = parts["kid"]
+        signature = _b64url_decode(parts["ed25519"])
+    except (KeyError, ValueError):
+        return False
+
+    if abs(int(time.time()) - timestamp) > TOLERANCE_SECONDS:
+        return False
+
+    if kid not in _keys:
+        _refresh_keys()
+    public_key = _keys.get(kid)
+    if public_key is None:
+        return False
+
+    try:
+        public_key.verify(signature, f"{timestamp}.".encode() + raw_body)
+        return True
+    except InvalidSignature:
+        return False
+```
+
+In Flask, pass `request.get_data()` as `raw_body` and `request.headers["X-FacilPay-Signature"]` as `header`.
+
+### Server Configuration
+
+| Variable                                   | Required for `ed25519` | Default | Description                                                                                         |
+| ------------------------------------------ | ---------------------- | ------- | --------------------------------------------------------------------------------------------------- |
+| `WEBHOOK_SIGNING_KEYS_ENCRYPTION_KEY`      | Yes                    | —       | Secret used (via SHA-256 → AES-256-GCM) to encrypt the private signing keys stored in the database. Without it, `ed25519` deliveries fail and are retried |
+| `WEBHOOK_SIGNING_KEY_GRACE_PERIOD_HOURS`   | No                     | `72`    | Default time a rotated-out key stays published as `retiring`                                        |
+
+Changing `WEBHOOK_SIGNING_KEYS_ENCRYPTION_KEY` makes the stored private keys unreadable, so `ed25519` deliveries fail until a new key exists. If you change it, call `POST /v1/webhooks/public-keys/rotate` right after deploying: rotation creates a key encrypted with the new value, and the old public keys stay published (they are stored unencrypted) for the grace period.
 
 ## Delivery Pipeline
 
@@ -635,7 +909,7 @@ The test delivery goes through the same BullMQ pipeline (including signature and
 ## Best-Practice Receipt Checklist
 
 1. **Return 2xx immediately.** Perform any non-trivial processing asynchronously — the delivery will time out after 10 seconds.
-2. **Verify the signature.** Compute HMAC-SHA256 of the raw request body with your endpoint secret and compare against `X-FacilPay-Signature` using constant-time comparison.
+2. **Verify the signature.** For `hmac-sha256` endpoints, compute HMAC-SHA256 of the raw request body with your endpoint secret and compare against `X-FacilPay-Signature` using constant-time comparison. For `ed25519` endpoints, check the timestamp and verify the signature with the published key for its `kid` (see [Ed25519 Signatures](#ed25519-signatures)).
 3. **Route on the event.** Use the `event` field (or the `X-FacilPay-Event` header) to dispatch to the appropriate handler.
 4. **Deduplicate.** If your handler is not idempotent, track delivery IDs or data identifiers to avoid processing the same event twice (retries will re-deliver the same payload).
 5. **Handle secret rotation gracefully.** Make your verifier split `X-FacilPay-Signature` on commas and accept any matching digest *before* you rotate. During the grace period FacilPay signs with both the old and the new secret, so you can deploy the new one without rejecting deliveries.
