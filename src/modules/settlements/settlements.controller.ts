@@ -26,6 +26,7 @@ import type { Response } from 'express';
 import { SettlementsService } from './settlements.service';
 import { UpsertSettlementConfigDto } from './dto/upsert-settlement-config.dto';
 import { GetSettlementsDto } from './dto/get-settlements.dto';
+import { InstantSettlementDto } from './dto/instant-settlement.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -60,6 +61,33 @@ export class SettlementsController {
   @ApiOperation({ summary: 'Estimate the next settlement, fees, refunds and reserve per currency' })
   preview(@Request() req: any) {
     return this.service.preview(req.user.id);
+  }
+
+  @Post('instant')
+  @ApiBearerAuth('bearer')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Request an instant payout',
+    description:
+      'Pays out the available balance (or the requested amount) immediately instead of waiting for the next scheduled settlement. ' +
+      'An instant payout fee (fixed + bps, configured per merchant by an administrator) is charged and recorded in the ledger. ' +
+      'Set preview=true to receive the fee breakdown without creating the payout.',
+  })
+  @ApiQuery({
+    name: 'preview',
+    required: false,
+    type: Boolean,
+    description: 'When true, returns the fee preview only and does not create a payout.',
+  })
+  @ApiOkResponse({ description: 'Instant payout created, or fee preview when preview=true.' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
+  instantPayout(
+    @Body() dto: InstantSettlementDto,
+    @Query('preview') preview: string | undefined,
+    @Request() req: any,
+  ) {
+    const isPreview = preview === 'true' || preview === '1';
+    return this.service.requestInstantPayout(req.user.id, dto, isPreview);
   }
 
   @Get()
@@ -162,5 +190,42 @@ export class SettlementsController {
   @ApiNotFoundResponse({ description: 'Settlement not found.' })
   findAdjustments(@Param('id') id: string, @Request() req: any) {
     return this.service.findAdjustmentsForSettlement(req.user.id, id);
+  }
+}
+
+@ApiTags('admin-settlements')
+@Controller('v1/admin/settlements')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN)
+export class AdminSettlementsController {
+  constructor(private readonly service: SettlementsService) {}
+
+  @Put('instant-config/:merchantId')
+  @ApiBearerAuth('bearer')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Configure instant payout fee and daily limit for a merchant',
+    description:
+      'Sets the per-merchant instant payout fee (fixed amount + basis points) and the daily instant payout limit.',
+  })
+  @ApiParam({ name: 'merchantId', description: 'Merchant UUID' })
+  @ApiOkResponse({ description: 'Instant payout config saved.' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
+  upsertInstantConfig(
+    @Param('merchantId') merchantId: string,
+    @Body() dto: UpsertInstantSettlementConfigDto,
+  ) {
+    return this.service.upsertInstantConfig(merchantId, dto);
+  }
+
+  @Get('instant-config/:merchantId')
+  @ApiBearerAuth('bearer')
+  @ApiOperation({ summary: 'Get instant payout fee and daily limit for a merchant' })
+  @ApiParam({ name: 'merchantId', description: 'Merchant UUID' })
+  @ApiOkResponse({ description: 'Instant payout config.' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT.' })
+  @ApiNotFoundResponse({ description: 'Merchant or config not found.' })
+  getInstantConfig(@Param('merchantId') merchantId: string) {
+    return this.service.getInstantConfig(merchantId);
   }
 }

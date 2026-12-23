@@ -500,6 +500,102 @@ export class StellarService {
   }
 
   /**
+   * Resolves a Stellar federation address (`name*domain`) to a public key.
+   * Returns the input unchanged when it is already a valid Stellar address.
+   */
+  async resolveFederationAddress(addressOrFederation: string): Promise<string> {
+    const value = addressOrFederation?.trim();
+    if (!value) {
+      throw new BadRequestException('Stellar address or federation address is required');
+    }
+
+    if (
+      StellarSdk.StrKey.isValidEd25519PublicKey(value) ||
+      StellarSdk.StrKey.isValidMuxedAccount(value)
+    ) {
+      return value;
+    }
+
+    const separatorIndex = value.indexOf('*');
+    if (separatorIndex <= 0 || separatorIndex !== value.lastIndexOf('*') || separatorIndex === value.length - 1) {
+      throw new BadRequestException('Invalid Stellar address or federation address');
+    }
+
+    const domain = value.slice(separatorIndex + 1).toLowerCase();
+    if (!/^[a-z0-9.-]+$/.test(domain) || domain.startsWith('.') || domain.endsWith('.')) {
+      throw new BadRequestException('Invalid federation domain');
+    }
+
+    const federationUrl =
+      `https://${domain}/.well-known/stellar.toml`;
+
+    let tomlText: string;
+    try {
+      const response = await fetch(federationUrl);
+      if (!response.ok) {
+        throw new Error(`stellar.toml returned ${response.status}`);
+      }
+      tomlText = await response.text();
+    } catch (error) {
+      this.logger.warn(
+        `Unable to fetch stellar.toml for federation address ${value}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new BadRequestException('Unable to resolve federation address');
+    }
+
+    const federationServerMatch = tomlText.match(/^\s*FEDERATION_SERVER\s*=\s*"([^"]+)"/m);
+    if (!federationServerMatch) {
+      throw new BadRequestException('Federation server not advertised by domain');
+    }
+
+    const federationServer = federationServerMatch[1].replace(/\/$/, '');
+    const query = `${federationServer}?type=name&q=${encodeURIComponent(value)}`;
+
+    let payload: any;
+    try {
+      const response = await fetch(query);
+      if (!response.ok) {
+        throw new Error(`Federation server returned ${response.status}`);
+      }
+      payload = await response.json();
+    } catch (error) {
+      this.logger.warn(
+        `Unable to resolve federation address ${value}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new BadRequestException('Unable to resolve federation address');
+    }
+
+    const accountId: string | undefined = payload?.account_id;
+    if (!accountId || !StellarSdk.StrKey.isValidEd25519PublicKey(accountId)) {
+      throw new BadRequestException('Federation address did not resolve to a valid Stellar account');
+    }
+
+    return accountId;
+  }
+
+  /**
+   * Verifies that a recipient account exists and holds a trustline for the
+   * given asset. Used when saving payout recipients and before each payout.
+   */
+  async verifyRecipientAccount(
+    address: string,
+    assetCode: string,
+    memo?: string | null,
+  ): Promise<{ address: string; exists: boolean; hasTrustline: boolean; requiresMemo: boolean }> {
+    const resolved = await this.resolveFederationAddress(address);
+    await this.validatePayoutRecipient(resolved, assetCode, memo);
+
+    const account = await this.getServer().loadAccount(resolved);
+    const code = assetCode.toUpperCase();
+    const hasTrustline =
+      code === 'XLM' ||
+      account.balances.some((balance: any) => balance.asset_code === code);
+    const requiresMemo = Boolean((account as any).data_attr?.['config.memo_required']);
+
+    return { address: resolved, exists: true, hasTrustline, requiresMemo };
+  }
+
+  /**
    * Sends a payout from the platform account. Non-native assets are sent with
    * the issuer of the matching balance held by the platform account.
    */
