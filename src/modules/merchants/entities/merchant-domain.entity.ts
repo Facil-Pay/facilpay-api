@@ -3,12 +3,9 @@ import {
   CreateDateColumn,
   Entity,
   Index,
-  JoinColumn,
-  ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { Merchant } from './merchant.entity';
 
 @Entity('merchant_domains')
 @Index('UQ_merchant_domains_domain', ['domain'], { unique: true })
@@ -16,6 +13,7 @@ export class MerchantDomain {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  /** Merchant account (a users.id); the FK and ON DELETE CASCADE live in the migration. */
   @Column({ name: 'merchant_id', type: 'uuid' })
   merchantId: string;
 

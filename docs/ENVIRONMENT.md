@@ -29,6 +29,9 @@ whether it is required in production.
 | `WEBAUTHN_RP_ID` | WebAuthn Relying Party ID (domain) | Hostname from `APP_URL` | No | `facilpay.com` |
 | `WEBAUTHN_ORIGIN` | WebAuthn expected origin | `APP_URL` | No | `https://app.facilpay.com` |
 | `WEBAUTHN_RP_NAME` | WebAuthn Relying Party display name | `FacilPay` | No | `FacilPay` |
+| `TRUSTED_DEVICE_SECRET` | HMAC key for trusted-device cookies and security stamps; rotating it revokes all trusted devices | `JWT_SECRET` | No | a long random string |
+| `TRUSTED_DEVICE_COOKIE_SAMESITE` | `SameSite` for the `fp_trusted_device` cookie (`strict`, `lax` or `none`; `none` forces `Secure`) | `strict` | No | `none` |
+| `OAUTH_DEVICE_VERIFICATION_URI` | Dashboard page where merchants enter OAuth device-flow user codes | `${APP_URL}/device` | No | `https://dashboard.facilpay.com/device` |
 
 ## Database
 

@@ -13,6 +13,7 @@ import {
   Req,
   Res,
   UseGuards,
+  Optional,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { RequestMagicLinkDto, VerifyMagicLinkDto } from './dto/magic-link.dto';
@@ -55,6 +56,7 @@ import { GoogleAuthorizeDto, GoogleCallbackDto } from './dto/google.dto';
 import { Sep10ChallengeDto, Sep10TokenDto } from './dto/sep10.dto';
 import { GoogleOidcService } from './google-oidc.service';
 import { Sep10Service } from './sep10.service';
+import { TRUSTED_DEVICE_COOKIE, TrustedDevicesService, readCookie } from './trusted-devices.service';
 import {
   ApiBody,
   ApiAcceptedResponse,
@@ -83,6 +85,7 @@ export class AuthController {
     private readonly loginAlertsService: LoginAlertsService,
     private readonly googleOidcService: GoogleOidcService,
     private readonly sep10Service: Sep10Service,
+    @Optional() private readonly trustedDevicesService?: TrustedDevicesService,
   ) {}
 
   @AuthThrottle()
@@ -165,7 +168,8 @@ export class AuthController {
   @ApiOperation({
     summary: 'Login',
     description:
-      'Authenticates a verified user and returns JWT access token, refresh token, and user. Implements account lockout after 5 failed attempts (15 minutes). Rate limited to 5 requests per 15 minutes.',
+      'Authenticates a verified user and returns JWT access token, refresh token, and user. Implements account lockout after 5 failed attempts (15 minutes). Rate limited to 5 requests per 15 minutes. ' +
+      'With 2FA enabled, send `trustDevice: true` together with `twoFactorCode` to set a signed, httpOnly `fp_trusted_device` cookie; later logins that send it skip 2FA for 30 days unless the merchant disabled trusted devices.',
   })
   @ApiBody({
     type: LoginDto,
@@ -174,10 +178,20 @@ export class AuthController {
         summary: 'Login with email + password',
         value: { email: 'jane.doe@example.com', password: 'P@ssw0rd!' },
       },
+      trustDevice: {
+        summary: 'Complete 2FA and trust this device for 30 days',
+        value: { email: 'jane.doe@example.com', password: 'P@ssw0rd!', twoFactorCode: '123456', trustDevice: true },
+      },
     },
   })
   @ApiOkResponse({
-    description: 'Login successful.',
+    description: 'Login successful. When a device was just trusted, the response sets the `fp_trusted_device` cookie.',
+    headers: {
+      'Set-Cookie': {
+        description: 'Present only when trustDevice was accepted: `fp_trusted_device=<token>.<signature>; Path=/v1/auth; HttpOnly; SameSite=Strict; Secure` (30 days).',
+        schema: { type: 'string' },
+      },
+    },
     schema: {
       example: {
         access_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
@@ -239,13 +253,22 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const result = await this.authService.login(
+    const { trustedDevice, ...result } = await this.authService.login(
       loginDto,
       (req as any)?.ip,
       (req as any)?.headers?.['user-agent'] as string | undefined,
+      readCookie((req as any)?.headers?.cookie, TRUSTED_DEVICE_COOKIE),
     );
     if (result['2fa_required']) {
       (res as any)?.status?.(HttpStatus.ACCEPTED);
+    }
+    if (trustedDevice) {
+      // The device token travels only in the signed, httpOnly cookie, never in the body.
+      (res as any)?.cookie?.(
+        TRUSTED_DEVICE_COOKIE,
+        trustedDevice.cookieValue,
+        this.trustedDevicesService!.cookieOptions(trustedDevice.expiresAt),
+      );
     }
     return result;
   }

@@ -15,9 +15,7 @@ import { Refund } from './refund.entity';
 import { PaymentSplit } from './payment-split.entity';
 import { WebhookSignatureService } from './webhook-signature.service';
 import { WebhookGuard } from './webhook.guard';
-import { IdempotencyKey } from './idempotency.entity';
-import { IdempotencyService } from './idempotency.service';
-import { IdempotencyInterceptor } from './idempotency.interceptor';
+import { IdempotencyModule } from './idempotency.module';
 import { CurrencyConfigService } from './currency-config.service';
 import { CurrenciesController } from './currencies.controller';
 import { PaymentSseService } from './payment-sse.service';
@@ -69,7 +67,6 @@ import { PaymentVerificationLog } from './entities/payment-verification-log.enti
       Coupon,
       PaymentLink,
       Refund,
-      IdempotencyKey,
       PaymentSplit,
       MerchantFeeConfig,
       MerchantLimit,
@@ -84,6 +81,7 @@ import { PaymentVerificationLog } from './entities/payment-verification-log.enti
       MerchantSettings,
       PaymentVerificationLog,
     ]),
+    IdempotencyModule,
     WebhooksModule,
     StellarModule,
     MerchantsModule,
@@ -113,8 +111,6 @@ import { PaymentVerificationLog } from './entities/payment-verification-log.enti
     DisputeEvidenceService,
     WebhookSignatureService,
     WebhookGuard,
-    IdempotencyService,
-    IdempotencyInterceptor,
     CurrencyConfigService,
     PaymentSseService,
     RecurringPaymentsService,

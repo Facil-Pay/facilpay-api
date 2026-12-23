@@ -40,3 +40,29 @@ export class OAuthCredential {
   @Column({ type: 'text', nullable: true }) redirectUri: string | null;
   @Column({ type: 'varchar', length: 43, nullable: true }) codeChallenge: string | null;
 }
+
+export type OAuthDeviceCodeStatus = 'pending' | 'approved' | 'denied' | 'consumed';
+
+/** RFC 8628 device authorization request. Device and user codes are stored as SHA-256 hashes only. */
+@Entity('oauth_device_codes')
+@Index('IDX_oauth_device_codes_expires', ['expiresAt'])
+export class OAuthDeviceCode {
+  @PrimaryGeneratedColumn('uuid') id: string;
+  @Column('uuid') clientId: string;
+  @ManyToOne(() => OAuthClient, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'clientId' }) client: OAuthClient;
+  @Index({ unique: true })
+  @Column({ length: 64 }) deviceCodeHash: string;
+  @Index({ unique: true })
+  @Column({ length: 64 }) userCodeHash: string;
+  @Column('text', { array: true }) scopes: string[];
+  @Column({ type: 'varchar', length: 16, default: 'pending' }) status: OAuthDeviceCodeStatus;
+  @Column({ type: 'uuid', nullable: true }) merchantId: string | null;
+  @Column({ type: 'uuid', nullable: true }) grantId: string | null;
+  /** Minimum seconds between token polls; raised by 5 on every slow_down. */
+  @Column({ type: 'int', default: 5 }) interval: number;
+  @Column({ type: 'timestamptz', nullable: true }) lastPolledAt: Date | null;
+  @Column({ type: 'timestamptz' }) expiresAt: Date;
+  @Column({ type: 'timestamptz', nullable: true }) decidedAt: Date | null;
+  @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
+}

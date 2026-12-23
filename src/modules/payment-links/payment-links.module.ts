@@ -14,6 +14,7 @@ import { UsersModule } from '../users/users.module';
   imports: [
     ConfigModule,
     CouponsModule,
+    IdempotencyModule,
     LoggerModule,
     MerchantsModule,
     TypeOrmModule.forFeature([PaymentLink, PaymentLinkEvent]),

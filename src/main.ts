@@ -52,8 +52,9 @@ async function bootstrap() {
       '- **OAuth**: Register an app via `/v1/oauth/apps`, obtain scoped access with PKCE, and send `Authorization: Bearer <access_token>` to delegated endpoints.\n' +
       '- **Signed API keys**: Keys with `requireSignedRequests` require `X-FacilPay-Timestamp` and `X-FacilPay-Signature` using the separate one-time signing secret.\n\n' +
       '## Idempotency\n' +
-      'Payment creation supports idempotency via the `Idempotency-Key` request header. ' +
-      'Keys are valid for 24 hours. Reusing a key with a different payload returns 409 Conflict.',
+      'Payment creation, refunds and payment-link redemption support idempotency via the `Idempotency-Key` request header. ' +
+      'Keys are valid for 24 hours. Reusing a key with a different payload returns 422 Unprocessable Entity. ' +
+      'A response replayed from a stored result carries the `Idempotent-Replayed: true` header (exposed to browsers via CORS).',
     )
     .setVersion('1.0.0')
     .addServer('http://localhost:3000', 'Local development')
