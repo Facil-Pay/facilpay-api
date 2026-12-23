@@ -15,6 +15,8 @@ export interface InvoiceData {
     primaryColor: string;
     supportEmail: string | null;
     supportUrl: string | null;
+    invoiceFooter?: string | null;
+    taxId?: string | null;
   };
 }
 
@@ -335,9 +337,9 @@ export function generateInvoicePdf(data: InvoiceData): PDFKitType.PDFDocument {
   const footerY = doc.page.height - doc.page.margins.bottom - 40;
   drawHRule(doc, footerY);
 
-  const footerText = brand.supportUrl 
+  const footerText = brand.invoiceFooter || (brand.supportUrl
     ? `${t("This is an automatically generated invoice.")} ${brand.displayName} — ${brand.supportUrl}`
-    : `This is an automatically generated invoice. ${brand.displayName}`;
+    : `This is an automatically generated invoice. ${brand.displayName}`);
 
   doc
     .font('Helvetica')

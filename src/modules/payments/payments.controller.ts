@@ -16,8 +16,11 @@ import {
   Sse,
   MessageEvent,
   Res,
+  Optional,
 } from '@nestjs/common';
 import { InvoiceService } from './invoice.service';
+import { GeoLookupService } from '../merchants/geo-lookup.service';
+import { resolvePayerCountry } from '../merchants/country-code';
 import { Observable } from 'rxjs';
 import { SseJwtGuard } from '../auth/guards/sse-jwt.guard';
 import { PaymentSseService } from './payment-sse.service';
@@ -72,7 +75,10 @@ import {
   VerifyThrottle,
 } from '../throttler/throttler.decorator';
 import { WebhookGuard } from './webhook.guard';
-import { IdempotencyInterceptor } from './idempotency.interceptor';
+import {
+  IdempotencyInterceptor,
+  IDEMPOTENT_REPLAYED_SWAGGER_HEADER,
+} from './idempotency.interceptor';
 import { UpsertMerchantFeeConfigDto } from './dto/upsert-merchant-fee-config.dto';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -95,6 +101,7 @@ export class PaymentsController {
     private readonly merchantsService: MerchantsService,
     private readonly invoiceService: InvoiceService,
     private readonly paymentVerificationService: PaymentVerificationService,
+    @Optional() private readonly geoLookupService?: GeoLookupService,
   ) { }
 
   @Post()
@@ -125,6 +132,7 @@ export class PaymentsController {
   @ApiCreatedResponse({
     description: 'Payment created successfully.',
     type: Payment,
+    headers: IDEMPOTENT_REPLAYED_SWAGGER_HEADER,
     schema: {
       example: {
         id: '123e4567-e89b-12d3-a456-426614174000',
@@ -194,16 +202,20 @@ export class PaymentsController {
     @Req() req: Request,
     @Headers('x-test-mode') testModeHeader?: string,
   ) {
+    const clientIp = extractClientIp(req, this.trustedProxies);
     await this.merchantsService.enforceGeoRestriction(
       createPaymentDto.merchantId,
-      extractClientIp(req, this.trustedProxies),
+      clientIp,
       testModeHeader === 'true',
     );
+    // Resolved once here and stored on the payment; analytics never re-resolve it.
+    const payerCountry = resolvePayerCountry(this.geoLookupService, clientIp);
     return this.paymentsService.create(
       createPaymentDto,
       undefined,
       undefined,
       req.user?.id?.toString(),
+      { payerCountry },
     );
   }
 
@@ -610,7 +622,7 @@ export class PaymentsController {
   async createNote(
     @Param('id') id: string,
     @Body() dto: CreatePaymentNoteDto,
-    @Request() req: any,
+    @Req() req: any,
   ) {
     return this.paymentsService.addPaymentNote(id, req.user.id, dto.body);
   }
@@ -622,7 +634,7 @@ export class PaymentsController {
   @ApiParam({ name: 'id', description: 'Payment UUID' })
   @ApiOkResponse({ description: 'Internal notes for the merchant payment.' })
   @ApiNotFoundResponse({ description: 'Payment not found.' })
-  async getNotes(@Param('id') id: string, @Request() req: any) {
+  async getNotes(@Param('id') id: string, @Req() req: any) {
     return this.paymentsService.getPaymentNotes(id, req.user.id);
   }
 
@@ -757,10 +769,19 @@ export class PaymentsController {
   @Post(':id/refund')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('bearer')
+  @UseInterceptors(IdempotencyInterceptor)
   @ApiOperation({
     summary: 'Refund a payment',
     description:
-      'Issues a full or partial refund for a completed payment. Creates a refund record and updates payment status.',
+      'Issues a full or partial refund for a completed payment. Creates a refund record and updates payment status. ' +
+      'Supports the Idempotency-Key header; a replayed response carries `Idempotent-Replayed: true`.',
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    description:
+      'Optional unique key so a retried refund returns the stored result instead of refunding twice. Keys are valid for 24 hours; reusing one with a different body returns 422.',
+    required: false,
+    example: 'refund-7f3c2a90-1b2d-4e5f-9a8b-0c1d2e3f4a5b',
   })
   @ApiParam({
     name: 'id',
@@ -770,6 +791,7 @@ export class PaymentsController {
   @ApiBody({ type: RefundPaymentDto })
   @ApiCreatedResponse({
     description: 'Refund processed successfully.',
+    headers: IDEMPOTENT_REPLAYED_SWAGGER_HEADER,
     schema: {
       example: {
         payment: {
@@ -1021,7 +1043,7 @@ export class PaymentsController {
   @ApiUnauthorizedResponse({ description: 'Missing or invalid bearer token.' })
   async getTimeline(
     @Param('id') id: string,
-    @Request() req: any,
+    @Req() req: any,
   ): Promise<PaymentTimelineEvent[]> {
     return this.paymentsService.getTimeline(id, req.user.id);
   }

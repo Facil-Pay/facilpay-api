@@ -166,12 +166,15 @@ export class StellarController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Add trustline to a Stellar asset',
-    description: 'Adds a trustline for a Stellar asset and marks it as accepted.',
+    description: 'Adds a trustline for a Stellar asset. Unverified issuer assets require confirmUnverified=true.',
   })
   @ApiBody({ type: AddTrustlineDto })
   @ApiOkResponse({
     description: 'Trustline added.',
     type: StellarAsset,
+  })
+  @ApiBadRequestResponse({
+    description: 'Invalid asset or unverified issuer; confirmUnverified=true is required to enable an unverified asset.',
   })
   async addTrustline(
     @Body() dto: AddTrustlineDto,

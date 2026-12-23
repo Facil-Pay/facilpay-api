@@ -34,6 +34,7 @@ export type ConsentCollection = {
 
 @Entity('checkout_sessions')
 @Index('idx_checkout_sessions_merchant_id', ['merchantId'])
+@Index('IDX_checkout_sessions_storefrontId', ['storefrontId'])
 @Index('idx_checkout_sessions_public_id', ['publicId'], { unique: true })
 export class CheckoutSession {
   @PrimaryGeneratedColumn('uuid')
@@ -45,6 +46,9 @@ export class CheckoutSession {
 
   @Column()
   merchantId: string;
+
+  @Column({ type: 'uuid', nullable: true })
+  storefrontId: string | null;
 
   @Column('jsonb', { default: [] })
   lineItems: LineItem[];

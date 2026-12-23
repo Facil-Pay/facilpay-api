@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { BullModule } from '@nestjs/bullmq';
 import { Payout } from './entities/payout.entity';
 import { MerchantPayoutLimit } from './entities/merchant-payout-limit.entity';
+import { PayoutRecipient } from './entities/payout-recipient.entity';
 import { Role } from '../auth/entities/role.entity';
 import { AuthModule } from '../auth/auth.module';
 import { StellarModule } from '../stellar/stellar.module';
@@ -14,13 +15,15 @@ import { PAYOUTS_QUEUE, PayoutsService } from './payouts.service';
 import { PayoutReconciliationService } from './payout-reconciliation.service';
 import { PayoutsProcessor } from './payouts.processor';
 import { AdminPayoutsController, PayoutsController } from './payouts.controller';
+import { PayoutRecipientsController } from './payout-recipients.controller';
+import { PayoutRecipientsService } from './payout-recipients.service';
 import { UsersModule } from '../users/users.module';
 
 @Module({
   imports: [
     ConfigModule,
     // Role is needed by PermissionsGuard on the create endpoint.
-    TypeOrmModule.forFeature([Payout, MerchantPayoutLimit, Role]),
+    TypeOrmModule.forFeature([Payout, MerchantPayoutLimit, PayoutRecipient, Role]),
     BullModule.registerQueue({ name: PAYOUTS_QUEUE }),
     AuthModule,
     StellarModule,
@@ -29,8 +32,8 @@ import { UsersModule } from '../users/users.module';
     AuditLogsModule,
     UsersModule,
   ],
-  controllers: [PayoutsController, AdminPayoutsController],
-  providers: [PayoutsService, PayoutReconciliationService, PayoutsProcessor],
-  exports: [PayoutsService, PayoutReconciliationService],
+  controllers: [PayoutsController, AdminPayoutsController, PayoutRecipientsController],
+  providers: [PayoutsService, PayoutsProcessor, PayoutRecipientsService],
+  exports: [PayoutsService, PayoutRecipientsService],
 })
 export class PayoutsModule {}

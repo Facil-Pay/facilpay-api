@@ -20,6 +20,7 @@ import {
   ArrayMaxSize,
   ArrayUnique,
   IsIn,
+  IsUUID,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { IsISO4217CurrencyCode } from '../../../common/validators/is-iso4217-currency-code.validator';
@@ -98,6 +99,14 @@ export class LineItemDto {
 }
 
 export class CreateCheckoutSessionDto {
+  @ApiPropertyOptional({
+    description: 'Storefront to associate with this checkout session.',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  @IsOptional()
+  @IsUUID('4')
+  storefrontId?: string;
+
   @ApiProperty({
     description: 'Line items for the checkout session',
     type: [LineItemDto],
@@ -245,6 +254,12 @@ export class PublicCheckoutSessionDto {
 
   @ApiProperty({ description: 'Primary brand color' })
   primaryColor: string;
+
+  @ApiPropertyOptional({ description: 'Storefront support email', nullable: true })
+  supportEmail: string | null;
+
+  @ApiPropertyOptional({ description: 'Storefront support URL', nullable: true })
+  supportUrl: string | null;
 
   @ApiProperty({ description: 'Line items' })
   lineItems: LineItemDto[];

@@ -8,6 +8,18 @@ import { Observable, of } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { IdempotencyService } from './idempotency.service';
 
+/** Response header set when a stored idempotent response is returned. */
+export const IDEMPOTENT_REPLAYED_HEADER = 'Idempotent-Replayed';
+
+/** Swagger response-header definition shared by idempotent routes. */
+export const IDEMPOTENT_REPLAYED_SWAGGER_HEADER = {
+  [IDEMPOTENT_REPLAYED_HEADER]: {
+    description:
+      'Present with value `true` only when this response is a stored result replayed for a repeated Idempotency-Key. Absent on first execution.',
+    schema: { type: 'string', enum: ['true'] },
+  },
+};
+
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
   constructor(private readonly idempotencyService: IdempotencyService) {}
@@ -29,6 +41,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
     );
 
     if (cachedResponse !== null) {
+      const response = context.switchToHttp().getResponse();
+      response?.setHeader?.(IDEMPOTENT_REPLAYED_HEADER, 'true');
       return of(cachedResponse);
     }
 

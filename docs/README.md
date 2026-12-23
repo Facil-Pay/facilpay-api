@@ -28,6 +28,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 - [Payment Links](./PAYMENT_LINKS.md) — Shareable payment links without invoices
 - [Checkout Sessions](./CHECKOUT_SESSIONS.md) — Embedded checkout flow
 - [Checkout Analytics](./CHECKOUT_SESSIONS_ANALYTICS.md) — Session conversion tracking
+- [Analytics](./ANALYTICS.md) — Payment analytics, including volume by payer country
 
 ### Recurring Billing and Subscriptions
 
@@ -37,6 +38,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 ### Customers and Products
 
 - [Customers](./CUSTOMERS.md) — Managing customer records
+- [Storefronts](./STOREFRONTS.md) — Multiple brands, domains, and reporting under one merchant
 - [Rates](./RATES.md) — Products and pricing (legacy, see also Coupons)
 
 ### Payouts and Settlements
@@ -67,7 +69,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 
 ## Integrations and Webhooks
 
-- [Webhooks](./WEBHOOKS.md) — Event notifications to merchant endpoints
+- [Webhooks](./WEBHOOKS.md) — Event notifications to merchant endpoints, including mTLS client certificates
 - [Webhook Health](./webhook-health-and-passwordless.md) — Monitoring webhook delivery
 - [Events](./EVENTS.md) — Event types and payloads
 - [Notifications](./NOTIFICATIONS.md) — Email and in-app notifications
@@ -84,6 +86,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 - [Deployment](./DEPLOYMENT.md) — Production deployment guide
 - [Observability](./OBSERVABILITY.md) — Logging, metrics, and tracing
 - [Audit Log](./AUDIT_LOG.md) — User action auditing
+- [Merchant Risk Reviews](./MERCHANT_RISK_REVIEWS.md) — Rule-based risk flags and the admin review queue
 - [Exports](./EXPORTS.md) — Data export for compliance (GDPR)
 
 ## Platform Features
