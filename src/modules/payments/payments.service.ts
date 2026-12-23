@@ -294,6 +294,7 @@ export class PaymentsService {
     recurringPaymentId?: string,
     invoiceId?: string,
     authenticatedMerchantId?: string,
+    context: PaymentCreationContext = {},
   ): Promise<Payment> {
     const queryRunner = this.dataSource.createQueryRunner();
     let limitWarnings: MerchantLimitWarning[] = [];
@@ -461,6 +462,7 @@ export class PaymentsService {
         payerLocale: createPaymentDto.payerLocale
           ? normalizeLocale(createPaymentDto.payerLocale)
           : null,
+        payerCountry: normalizeCountryCode(context.payerCountry),
         feeAmount: fee.feeAmount,
         netAmount: fee.netAmount,
         feeBreakdown: fee.feeBreakdown,
