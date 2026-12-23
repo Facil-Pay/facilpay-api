@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, LessThanOrEqual, Repository } from 'typeorm';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { Dispute, DisputeStatus, DisputeReason } from './dispute.entity';
 import { Payment, PaymentStatus } from './payment.entity';
@@ -13,6 +13,7 @@ import { AppLogger } from '../logger/logger.service';
 import { Logger } from 'pino';
 import { EmailNotificationService } from '../notifications/email-notification.service';
 import { WebhooksService } from '../webhooks/webhooks.service';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 @Injectable()
 export class DisputesService {
@@ -471,7 +472,7 @@ export class DisputesService {
     }
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
   async processResponseDeadlines(): Promise<void> {
     const now = new Date();
     const threeDaysFromNow = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);

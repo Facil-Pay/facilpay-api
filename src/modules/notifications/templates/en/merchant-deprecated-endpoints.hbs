@@ -1,0 +1,28 @@
+<h2>API endpoints you use will be removed</h2>
+
+<p>Hello,</p>
+
+<p>Your integration called these deprecated endpoints in the last 7 days. They will stop working on the removal date.</p>
+
+<table>
+  <tr>
+    <th>Endpoint</th>
+    <th>API key ID</th>
+    <th>Calls so far</th>
+    <th>Last used</th>
+    <th>Removal date</th>
+    <th></th>
+  </tr>
+  {{#each endpoints}}
+  <tr>
+    <td>{{this.endpoint}}</td>
+    <td>{{this.credential}}</td>
+    <td>{{this.callCount}}</td>
+    <td>{{this.lastUsed}}</td>
+    <td><strong>{{this.sunset}}</strong></td>
+    <td><a href="{{this.link}}">Migration guide</a></td>
+  </tr>
+  {{/each}}
+</table>
+
+<p>We send this reminder at most once a week, until you stop calling these endpoints or they are removed.</p>

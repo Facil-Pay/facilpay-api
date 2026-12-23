@@ -75,6 +75,14 @@ export class MerchantSettings {
   require2fa: boolean = false;
 
   /**
+   * When false, "Trust this device" is unavailable to the owner and every team
+   * member: existing trusted devices stop skipping 2FA and no new ones are issued.
+   */
+  @Column({ default: true })
+  @ApiProperty({ default: true, description: 'Allow team members to mark devices as trusted and skip 2FA on them for 30 days' })
+  allowTrustedDevices: boolean = true;
+
+  /**
    * Optional Stellar memo template, e.g. "INV-{invoiceNumber}".
    * Supported placeholders: {paymentId}, {invoiceNumber}, {reference}.
    * Rendered memos must fit within Stellar's 28-byte text memo limit.

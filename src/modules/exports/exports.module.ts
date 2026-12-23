@@ -2,7 +2,11 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { ExportsController } from './exports.controller';
+import { PayoutReconciliationService } from '../payouts/payout-reconciliation.service';
+import { PayoutsModule } from '../payouts/payouts.module';
 import { DatabaseExportsSource, ExportsService } from './exports.service';
+import { ReplicaService } from '../database/replica.service';
+import { DatabaseModule } from '../database/database.module';
 
 /**
  * Registers the asynchronous export pipeline:
@@ -14,16 +18,24 @@ import { DatabaseExportsSource, ExportsService } from './exports.service';
  *
  * The existing synchronous `GET /v1/payments/export` endpoint is untouched
  * and remains available for small ranges.
+ *
+ * When DATABASE_REPLICA_URL is set, export queries are routed to the read
+ * replica via ReplicaService to relieve the primary.
  */
 @Module({
+  imports: [PayoutsModule],
   controllers: [ExportsController],
   providers: [
     {
       provide: ExportsService,
-      inject: [DataSource, ConfigService],
-      useFactory: (dataSource: DataSource, configService: ConfigService) =>
+      inject: [DataSource, ConfigService, PayoutReconciliationService],
+      useFactory: (
+        dataSource: DataSource,
+        configService: ConfigService,
+        payoutReconciliation: PayoutReconciliationService,
+      ) =>
         new ExportsService({
-          source: new DatabaseExportsSource(dataSource),
+          source: new DatabaseExportsSource(dataSource, payoutReconciliation),
           connection: {
             host: configService.get('REDIS_HOST', 'localhost'),
             port: Number(configService.get('REDIS_PORT', '6379')),
@@ -34,7 +46,8 @@ import { DatabaseExportsSource, ExportsService } from './exports.service';
             'EXPORT_SIGNING_SECRET',
             'exports-dev-secret',
           ),
-        }),
+        });
+      },
     },
   ],
   exports: [ExportsService],

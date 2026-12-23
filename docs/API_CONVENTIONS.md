@@ -128,6 +128,19 @@ Without `expand`, related resources are returned as IDs only. With `expand`, the
 
 Not all endpoints or relations support expansion. Check the endpoint documentation.
 
+## Sparse Fields
+
+`GET` endpoints that return JSON accept `fields`, a comma-separated list of the fields to return. Use dots for nested fields:
+
+```bash
+curl "https://api.facilpay.com/v1/payments?limit=20&fields=id,status,amount,customer.email" \
+  -H "Authorization: Bearer <token>"
+```
+
+On paginated lists the selection applies to each item; `total`, `page` and `limit` are always returned. Naming a parent (`customer`) returns the whole object.
+
+Unknown fields return `400` with the rejected and allowed names in `unknownFields` and `allowedFields`. Fields the endpoint normally hides cannot be requested. A request may name up to 100 fields, each at most 200 characters and 5 levels deep.
+
 ## HTTP Headers
 
 ### Authentication
@@ -214,10 +227,58 @@ Common status codes:
 - `403` — Forbidden (insufficient permissions)
 - `404` — Not Found
 - `409` — Conflict (e.g., duplicate idempotency key with different request)
+- `413` — Payload Too Large (request body exceeds the configured limit)
 - `422` — Unprocessable Entity (semantic validation failure)
 - `429` — Too Many Requests (rate limit exceeded)
 - `500` — Internal Server Error
 - `503` — Service Unavailable
+
+## Request Size Limits
+
+JSON and form-encoded request bodies are size-limited:
+
+| Routes | Limit | Env variable |
+| --- | --- | --- |
+| `/v1/auth/*`, `/v1/oauth/*` | `16kb` | `AUTH_REQUEST_BODY_LIMIT` |
+| All other routes | `100kb` | `REQUEST_BODY_LIMIT` |
+
+A body over the limit is rejected before it reaches the controller with `413`
+in the standard error format:
+
+```json
+{
+  "statusCode": 413,
+  "timestamp": "2026-12-23T10:00:00.000Z",
+  "path": "/v1/auth/login",
+  "message": "Request body exceeds the 16kb limit",
+  "error": "Payload Too Large",
+  "code": "payload_too_large"
+}
+```
+
+The raw request bytes are still kept for signature checks (inbound webhooks,
+signed API requests), so limits do not affect signature verification.
+
+## Response Compression
+
+Responses are compressed with brotli (`br`) or gzip when the client sends a
+matching `Accept-Encoding` header and the body is at least
+`COMPRESSION_THRESHOLD` bytes (default `1024`). Brotli is preferred when both
+are accepted equally.
+
+```bash
+curl --compressed https://api.facilpay.com/v1/payments?limit=100 \
+  -H "Authorization: Bearer sk_test_xxx"
+```
+
+Not compressed:
+- Server-Sent Events (`text/event-stream`, e.g. `GET /v1/payments/:id/events`), so events are delivered immediately
+- Binary content such as PDFs and images
+- Responses with `Cache-Control: no-transform`, `HEAD` requests, `204`/`304` responses
+
+Compressible responses carry `Vary: Accept-Encoding`. Set
+`COMPRESSION_ENABLED=false` to turn compression off (for example when a reverse
+proxy already compresses responses).
 
 ## Rate Limiting
 
@@ -244,6 +305,37 @@ When the limit is exceeded, the API returns `429 Too Many Requests`:
 ```
 
 See [MERCHANT_RATE_LIMITING.md](./MERCHANT_RATE_LIMITING.md) for per-merchant limits.
+
+## Batch Requests
+
+`POST /v1/batch` runs up to 20 requests in one call. See [BATCH_REQUESTS.md](./BATCH_REQUESTS.md).
+
+## Deprecated Endpoints
+
+Responses from an endpoint that will be removed carry these headers:
+
+```http
+Deprecation: @1796083200
+Sunset: Wed, 30 Jun 2027 23:59:59 GMT
+Link: <https://docs.facilpay.com/migrations/legacy>; rel="deprecation"; type="text/html", <https://docs.facilpay.com/migrations/legacy>; rel="sunset"; type="text/html"
+```
+
+- `Deprecation` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)) — when it became deprecated, as Unix seconds. `@0` means the date is not specified.
+- `Sunset` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)) — when it stops working
+- `Link` — the migration guide
+
+Calls are recorded per API key. Until the sunset date, merchants that called a deprecated endpoint in the last 7 days get an email listing the endpoints and keys involved, at most once a week. The endpoints are also marked as deprecated in the OpenAPI document.
+
+**For API developers:** add `@Deprecated` from `src/common/decorators` to the route handler. Invalid options stop the app at startup.
+
+```ts
+@Get('legacy')
+@Deprecated({
+  since: '2026-12-01', // optional
+  sunset: '2027-06-30T23:59:59Z',
+  link: 'https://docs.facilpay.com/migrations/legacy',
+})
+```
 
 ## Versioning
 

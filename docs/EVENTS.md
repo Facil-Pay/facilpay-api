@@ -226,3 +226,23 @@ Ownership is enforced at the service layer — merchants can only access their o
 | --------- | ---------------- |
 | **ADMIN** | Yes              |
 | **USER**  | Yes              |
+---
+
+## Outbox Pattern (Guaranteed Delivery)
+
+Events are written to an `outbox_entries` table **inside the same database transaction** as the state change that produced them. A relay worker then reads unsent rows in order and enqueues them to the BullMQ `webhooks` queue, where the existing delivery pipeline picks them up.
+
+### Why this matters
+
+Previously, the process could crash between a successful database commit and the in-process webhook dispatch, silently dropping the event. With the outbox, the row survives the crash and the relay picks it up on the next poll.
+
+### How it works
+
+1. **Write phase** - `EventsService.emitInTransaction(manager, ...)` saves both an `events` row and an `outbox_entries` row (`sent = false`) in the caller's transaction.
+2. **Relay phase** - `OutboxRelayService.relay()` polls every 5 seconds using `SELECT ... FOR UPDATE SKIP LOCKED` so multiple instances never process the same row.
+3. **Pruning** - `OutboxRelayService.pruneOldEntries()` runs daily and deletes sent rows older than `EVENT_RETENTION_DAYS`.
+
+### Migration
+
+`1800100000000-CreateOutboxEntriesTable` creates the `outbox_entries` table. Run `npm run migrate` to apply it.
+

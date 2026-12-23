@@ -14,16 +14,31 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { MerchantLimit } from './entities/merchant-limit.entity';
 import { MerchantLimitsService } from './merchant-limits.service';
 import { Payment } from '../payments/payment.entity';
+import { MerchantDomain } from './entities/merchant-domain.entity';
+import { MerchantBranding } from './entities/merchant-branding.entity';
+import { Storefront } from './entities/storefront.entity';
+import { StorefrontsController } from './storefronts.controller';
+import { StorefrontsService } from './storefronts.service';
 
 @Module({
   imports: [
     ConfigModule,
     MerchantSecurityModule,
-    TypeOrmModule.forFeature([MerchantGeoRestriction, MerchantIpAllowlist, MerchantOnboarding, MerchantLimit, Payment, MerchantSettings]),
+    TypeOrmModule.forFeature([
+      MerchantGeoRestriction,
+      MerchantIpAllowlist,
+      MerchantOnboarding,
+      MerchantLimit,
+      Payment,
+      MerchantSettings,
+      MerchantDomain,
+      MerchantBranding,
+      Storefront,
+    ]),
     AuditLogsModule,
   ],
-  controllers: [MerchantsController],
-  providers: [MerchantsService, GeoLookupService, MerchantLimitsService],
-  exports: [MerchantsService, GeoLookupService, MerchantLimitsService],
+  controllers: [MerchantsController, StorefrontsController],
+  providers: [MerchantsService, GeoLookupService, MerchantLimitsService, StorefrontsService],
+  exports: [MerchantsService, GeoLookupService, MerchantLimitsService, StorefrontsService],
 })
-export class MerchantsModule { }
+export class MerchantsModule {}

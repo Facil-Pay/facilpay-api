@@ -29,6 +29,9 @@ whether it is required in production.
 | `WEBAUTHN_RP_ID` | WebAuthn Relying Party ID (domain) | Hostname from `APP_URL` | No | `facilpay.com` |
 | `WEBAUTHN_ORIGIN` | WebAuthn expected origin | `APP_URL` | No | `https://app.facilpay.com` |
 | `WEBAUTHN_RP_NAME` | WebAuthn Relying Party display name | `FacilPay` | No | `FacilPay` |
+| `TRUSTED_DEVICE_SECRET` | HMAC key for trusted-device cookies and security stamps; rotating it revokes all trusted devices | `JWT_SECRET` | No | a long random string |
+| `TRUSTED_DEVICE_COOKIE_SAMESITE` | `SameSite` for the `fp_trusted_device` cookie (`strict`, `lax` or `none`; `none` forces `Secure`) | `strict` | No | `none` |
+| `OAUTH_DEVICE_VERIFICATION_URI` | Dashboard page where merchants enter OAuth device-flow user codes | `${APP_URL}/device` | No | `https://dashboard.facilpay.com/device` |
 
 ## Database
 
@@ -96,6 +99,20 @@ whether it is required in production.
 | `CORS_ALLOWED_ORIGINS` | Comma-separated allowed origins (empty disables CORS) | *(empty)* | No | `https://app.facilpay.com` |
 | `CORS_ALLOW_CREDENTIALS` | Allow credentials (`"true"`/`"false"`) | `false` | No | `true` |
 
+## Request bodies & compression
+
+| Variable | Description | Default | Required | Example |
+| --- | --- | --- | --- | --- |
+| `REQUEST_BODY_LIMIT` | Max JSON/form request body size for all routes except auth | `100kb` | No | `1mb` |
+| `AUTH_REQUEST_BODY_LIMIT` | Max request body size for `/v1/auth/*` and `/v1/oauth/*` | `16kb` | No | `8kb` |
+| `COMPRESSION_ENABLED` | Compress responses with brotli/gzip (`"false"` disables) | `true` | No | `false` |
+| `COMPRESSION_THRESHOLD` | Minimum response size in bytes before it is compressed | `1024` | No | `2048` |
+
+Sizes accept `b`, `kb`, `mb` or `gb` units; invalid values fall back to the
+default. Oversized bodies return `413` in the standard error format (see
+[API Conventions](./API_CONVENTIONS.md#request-size-limits)). Server-Sent Events
+are never compressed.
+
 ## Trusted reverse proxies
 
 | Variable | Description | Default | Required | Example |
@@ -146,6 +163,14 @@ deployment IAM role). The runtime principal must have `sts:AssumeRole` permissio
 on configured merchant roles. See [WEBHOOKS.md](WEBHOOKS.md) for trust policies,
 merchant-specific external IDs, and required queue/event-bus permissions.
 
+## GraphQL
+
+| Variable | Description | Default | Required | Example |
+| --- | --- | --- | --- | --- |
+| `GRAPHQL_MAX_DEPTH` | Deepest nesting a query may use | `8` | No | `6` |
+| `GRAPHQL_MAX_COMPLEXITY` | Highest query cost accepted; list fields multiply by their `limit` | `5000` | No | `2000` |
+| `GRAPHQL_INTROSPECTION` | Allow schema introspection | on, except when `NODE_ENV=production` | No | `true` |
+
 ## API request signing
 
 | Variable | Description | Default | Required | Example |
@@ -158,12 +183,38 @@ encryption key requires re-encrypting existing secrets or issuing replacement
 keys. OAuth uses the existing database and merchant-session authentication;
 it introduces no separate signing or encryption environment variables.
 
+## Report destinations
+
+| Variable | Description | Default | Required | Example |
+| --- | --- | --- | --- | --- |
+| `REPORT_DESTINATION_ENCRYPTION_KEY` | Stable, high-entropy secret that encrypts SFTP and S3 credentials with AES-256-GCM | *(none)* | When using SFTP or S3 report destinations | secret-manager supplied random value |
+| `REPORT_SFTP_ALLOW_PRIVATE_HOSTS` | `true` allows SFTP hosts on private addresses. For local development only: in production it lets merchants reach your internal network | `false` | No | `true` |
+
+Keep the same encryption key on every replica and across deployments. After it changes, stored credentials cannot be read and merchants must enter them again.
+
 ## Webhook signing
 
 | Variable | Description | Default | Required | Example |
 | --- | --- | --- | --- | --- |
 | `WEBHOOK_SECRET` | Secret used for HMAC webhook signature verification | *(placeholder)* | **Yes** | a long random string |
 | `WEBHOOK_SECRET_GRACE_PERIOD_HOURS` | Hours the previous endpoint signing secret keeps signing deliveries after `POST /v1/webhooks/:id/rotate-secret` (a request can override it with `gracePeriodHours`) | `24` | No | `48` |
+| `WEBHOOK_CLIENT_CERT_ENCRYPTION_KEY` | Stable, high-entropy secret used to encrypt webhook mTLS client private keys with AES-256-GCM | *(none)* | When merchants upload client certificates | secret-manager supplied random value |
+
+## Merchant risk reviews
+
+See [MERCHANT_RISK_REVIEWS.md](MERCHANT_RISK_REVIEWS.md). A missing or invalid value falls back to the default.
+
+| Variable | Description | Default | Required | Example |
+| --- | --- | --- | --- | --- |
+| `RISK_REVIEW_WINDOW_DAYS` | Evaluation window (whole days) | `7` | No | `7` |
+| `RISK_REVIEW_BASELINE_DAYS` | History before the window used as the volume baseline (whole days) | `28` | No | `28` |
+| `RISK_REVIEW_MIN_PAYMENTS` | Minimum payments in the window before a rate rule can fire | `20` | No | `50` |
+| `RISK_REVIEW_VOLUME_SPIKE_MULTIPLIER` | Window volume ÷ baseline average per window that counts as a spike | `3` | No | `4` |
+| `RISK_REVIEW_VOLUME_SPIKE_MIN_VOLUME` | Ignore spikes below this window volume (per currency) | `1000` | No | `5000` |
+| `RISK_REVIEW_REFUND_RATE_THRESHOLD` | Refund rate (0–1) that raises a review | `0.1` | No | `0.08` |
+| `RISK_REVIEW_DISPUTE_RATE_THRESHOLD` | Dispute rate (0–1) that raises a review | `0.01` | No | `0.0075` |
+| `RISK_REVIEW_FAILED_PAYMENT_RATE_THRESHOLD` | Failed-payment rate (0–1) that raises a review | `0.25` | No | `0.3` |
+| `RISK_REVIEW_SCHEDULE_ENABLED` | Set to `false` to disable the hourly evaluation | `true` | No | `false` |
 
 > The `SUPPORTED_CURRENCIES` variable is read by
 > `src/modules/payments/currency-config.service.ts`; currencies not in

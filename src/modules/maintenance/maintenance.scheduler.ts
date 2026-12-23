@@ -1,19 +1,23 @@
 import { Injectable } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { MaintenanceService } from './maintenance.service';
 import { AppLogger } from '../logger/logger.service';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 @Injectable()
 export class MaintenanceScheduler {
   constructor(
     private readonly maintenanceService: MaintenanceService,
     private readonly appLogger: AppLogger,
+    readonly cronLockService: CronLockService,
   ) {}
 
   /**
-   * Run data retention job daily at 2:00 AM UTC
+   * Run data retention job daily at 2:00 AM UTC.
+   *
+   * @SingletonCron ensures only one replica executes this per tick.
    */
-  @Cron('0 2 * * *', {
+  @SingletonCron('0 2 * * *', {
     name: 'dataRetention',
     timeZone: 'UTC',
   })

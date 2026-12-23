@@ -179,6 +179,35 @@ curl -X POST https://api.facilpay.com/v1/payouts/bulk \
 
 ---
 
+## Payout Reconciliation
+
+```
+GET /v1/payouts/reconciliation?from=2026-12-01&to=2027-01-01&page=1&limit=20
+```
+
+Compares each of the merchant's payouts with its ledger entry and its Stellar transaction. `from` is inclusive and `to` is exclusive; both apply to the payout's creation time and are required.
+
+Each row contains the payout, its `ledgerEntry`, `transactionHash`, `onChainStatus`, `onChainAmount`, `reconciled` and `mismatches`.
+
+| `onChainStatus` | Meaning |
+| --- | --- |
+| `success`, `failed` | Result recorded on Stellar |
+| `not_found` | Horizon does not know the transaction |
+| `unknown` | Horizon could not be reached, or the payout completed under 5 minutes ago and is not visible yet |
+| `not_submitted` | No transaction hash is recorded |
+
+| Mismatch | Meaning |
+| --- | --- |
+| `missing_tx` | A completed payout has no transaction on chain, or a submitted payout has had no hash for 24 hours |
+| `failed_tx` | The transaction failed |
+| `wrong_amount` | The ledger amount or the amount sent on chain differs from the payout |
+| `missing_ledger_entry` | A completed payout has no ledger entry |
+| `unexpected_tx` | Funds moved for a payout that should not have been paid |
+
+Horizon results are cached. Each new mismatch creates one in-app notification for administrators.
+
+For CSV, create an [export](EXPORTS.md) of type `payout_reconciliation`.
+
 ## Settlement Preview
 
 ### Endpoint

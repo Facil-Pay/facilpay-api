@@ -9,6 +9,9 @@ import { Payment, PaymentStatus } from '../payments/payment.entity';
 import { Refund } from '../payments/refund.entity';
 import { EmailNotificationService } from '../notifications/email-notification.service';
 import { AppLogger } from '../logger/logger.service';
+import { ReportDeliveryService } from './report-delivery.service';
+import { decryptDestination } from './destinations/destination-crypto';
+import { ReportDestination } from './destinations/destination.types';
 
 const mockRepo = () => ({
   create: jest.fn(),
@@ -16,8 +19,10 @@ const mockRepo = () => ({
   find: jest.fn(),
   findOne: jest.fn(),
   remove: jest.fn(),
+  update: jest.fn(),
 });
 
+const mockDeliveryService = { enqueue: jest.fn() };
 const mockEmailService = { sendMerchantReport: jest.fn() };
 const mockLogger = {
   child: () => ({ info: jest.fn(), error: jest.fn(), debug: jest.fn() }),
@@ -37,6 +42,7 @@ describe('ReportsService', () => {
         { provide: getRepositoryToken(Payment), useFactory: mockRepo },
         { provide: getRepositoryToken(Refund), useFactory: mockRepo },
         { provide: EmailNotificationService, useValue: mockEmailService },
+        { provide: ReportDeliveryService, useValue: mockDeliveryService },
         { provide: AppLogger, useValue: mockLogger },
       ],
     }).compile();
@@ -120,6 +126,16 @@ describe('ReportsService', () => {
       const sub = {
         isActive: true,
         lastSentAt: new Date('2026-09-24T12:00:00.000Z'),
+        frequency: ReportFrequency.DAILY,
+        timezone: 'UTC',
+      } as ReportSubscription;
+      expect(service.isDue(sub, now)).toBe(true);
+    });
+
+    it('is due the day after the last daily report, leaving no gap', () => {
+      const sub = {
+        isActive: true,
+        lastSentAt: new Date('2026-09-25T01:00:00.000Z'),
         frequency: ReportFrequency.DAILY,
         timezone: 'UTC',
       } as ReportSubscription;
@@ -216,6 +232,120 @@ describe('ReportsService', () => {
       expect(lines[1]).toContain('pay-1');
       expect(lines[1]).toContain('100');
       expect(lines[1]).toContain('USD');
+    });
+  });
+
+  describe('destinations', () => {
+    const sftp = {
+      host: 'sftp.merchant.example',
+      username: 'facilpay',
+      password: 'secret-password',
+      hostKeyFingerprint: `SHA256:${'A'.repeat(43)}`,
+    };
+    const emailSub = () =>
+      ({
+        id: 'sub-1',
+        merchantId: 'merchant-1',
+        destination: ReportDestination.EMAIL,
+        recipients: ['a@example.com'],
+        frequency: ReportFrequency.DAILY,
+        timezone: 'UTC',
+        isActive: true,
+        lastSentAt: null,
+      }) as unknown as ReportSubscription;
+
+    beforeEach(() => {
+      process.env.REPORT_DESTINATION_ENCRYPTION_KEY = 'test-key';
+      jest.clearAllMocks();
+      subscriptionRepo.create.mockImplementation((value: unknown) => value);
+      subscriptionRepo.save.mockImplementation((value: unknown) =>
+        Promise.resolve(value),
+      );
+    });
+    afterEach(() => delete process.env.REPORT_DESTINATION_ENCRYPTION_KEY);
+
+    it('stores sftp credentials encrypted', async () => {
+      const saved = await service.create('merchant-1', {
+        frequency: ReportFrequency.DAILY,
+        destination: ReportDestination.SFTP,
+        sftp,
+      });
+      expect(JSON.stringify(saved)).not.toContain('secret-password');
+      expect(decryptDestination(saved.destinationConfigEncrypted!)).toEqual({
+        ...sftp,
+        port: 22,
+        directory: '.',
+      });
+      expect(saved.recipients).toEqual([]);
+    });
+
+    it('rejects settings that do not match the destination', async () => {
+      await expect(
+        service.create('merchant-1', {
+          frequency: ReportFrequency.DAILY,
+          destination: ReportDestination.S3,
+          sftp,
+        }),
+      ).rejects.toThrow('Settings do not match');
+    });
+
+    it('requires settings to switch destination, and drops them on return to email', async () => {
+      subscriptionRepo.findOne.mockResolvedValue(emailSub());
+      await expect(
+        service.update('sub-1', 'merchant-1', {
+          destination: ReportDestination.SFTP,
+        }),
+      ).rejects.toThrow('sftp settings are required');
+
+      subscriptionRepo.findOne.mockResolvedValue({
+        ...emailSub(),
+        destination: ReportDestination.SFTP,
+      });
+      const updated = await service.update('sub-1', 'merchant-1', {
+        destination: ReportDestination.EMAIL,
+      });
+      expect(updated.destinationConfigEncrypted).toBeNull();
+    });
+
+    it('keeps stored credentials when unrelated settings change', async () => {
+      subscriptionRepo.findOne.mockResolvedValue({
+        ...emailSub(),
+        destination: ReportDestination.SFTP,
+      });
+      const updated = await service.update('sub-1', 'merchant-1', {
+        timezone: 'Europe/Paris',
+      });
+      expect(updated).not.toHaveProperty('destinationConfigEncrypted');
+      expect(updated.timezone).toBe('Europe/Paris');
+    });
+
+    it('queues uploads instead of emailing', async () => {
+      const now = new Date('2026-09-26T14:00:00.000Z');
+      const sub = { ...emailSub(), destination: ReportDestination.S3 };
+      await service.dispatchReport(sub, now);
+      expect(mockDeliveryService.enqueue).toHaveBeenCalledWith(
+        sub,
+        new Date('2026-09-25T00:00:00.000Z'),
+        new Date('2026-09-26T00:00:00.000Z'),
+      );
+      expect(mockEmailService.sendMerchantReport).not.toHaveBeenCalled();
+    });
+
+    it('extends a monthly report over the day a shorter month would drop', async () => {
+      const sub = {
+        ...emailSub(),
+        destination: ReportDestination.S3,
+        frequency: ReportFrequency.MONTHLY,
+        lastSentAt: new Date('2026-03-31T01:00:00.000Z'),
+      };
+      const now = new Date('2026-05-01T01:00:00.000Z');
+      expect(service.isDue(sub, now)).toBe(true);
+      await service.dispatchReport(sub, now);
+      expect(mockDeliveryService.enqueue).toHaveBeenCalledWith(
+        sub,
+        new Date('2026-03-31T00:00:00.000Z'),
+        new Date('2026-05-01T00:00:00.000Z'),
+      );
     });
   });
 });

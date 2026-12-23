@@ -52,6 +52,26 @@ export class MerchantSettlementConfig {
   @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })
   totalReservedAmount: number = 0;
 
+  /** Fixed fee charged per instant payout (in the config currency) */
+  @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })
+  instantFeeFixed: number = 0;
+
+  /** Variable fee charged per instant payout, in basis points (0-10000) */
+  @Column({ type: 'int', default: 0 })
+  instantFeeBps: number = 0;
+
+  /** Maximum total amount that can be paid out instantly per day (0 = unlimited) */
+  @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })
+  instantDailyLimit: number = 0;
+
+  /** Total amount paid out instantly in the current day window */
+  @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })
+  instantPaidToday: number = 0;
+
+  /** Start of the current daily instant payout window */
+  @Column({ nullable: true })
+  instantLimitResetAt: Date | null = null;
+
   @CreateDateColumn()
   createdAt: Date;
 

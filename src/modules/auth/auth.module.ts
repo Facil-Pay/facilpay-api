@@ -11,6 +11,7 @@ import { AuthController } from './auth.controller';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RolesGuard } from './roles.guard';
 import { PermissionsGuard } from './guards/permissions.guard';
+import { CaptchaGuard } from './guards/captcha.guard';
 import { UsersModule } from '../users/users.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { JwtStrategy } from './jwt.strategy';
@@ -20,6 +21,7 @@ import { PasswordHistory } from './entities/password-history.entity';
 import { Role } from './entities/role.entity';
 import { LoginEvent } from './entities/login-event.entity';
 import { MailService } from './mail/mail.service';
+import { CaptchaService } from './captcha.service';
 import { PasswordStrengthService } from './password-strength.service';
 import { PasswordHistoryService } from './password-history.service';
 import { LoginHistoryService } from './login-history.service';
@@ -35,6 +37,9 @@ import { MagicLinkToken } from './entities/magic-link-token.entity';
 import { Session } from './entities/session.entity';
 import { GoogleOidcService } from './google-oidc.service';
 import { Sep10Service } from './sep10.service';
+import { TrustedDevice } from './entities/trusted-device.entity';
+import { TrustedDevicesService } from './trusted-devices.service';
+import { TrustedDevicesController } from './trusted-devices.controller';
 
 @Module({
   imports: [
@@ -55,6 +60,7 @@ import { Sep10Service } from './sep10.service';
       WebAuthnChallenge,
       LoginAlertActionToken,
       Session,
+      TrustedDevice,
     ]),
     AuditLogsModule,
     JwtModule.registerAsync({
@@ -66,7 +72,7 @@ import { Sep10Service } from './sep10.service';
       inject: [ConfigService],
     }),
   ],
-  controllers: [AuthController, SamlController],
+  controllers: [AuthController, SamlController, TrustedDevicesController],
   providers: [
     AuthService,
     SamlService,
@@ -74,10 +80,13 @@ import { Sep10Service } from './sep10.service';
     LoginAlertsService,
     GoogleOidcService,
     Sep10Service,
+    TrustedDevicesService,
     JwtStrategy,
     JwtAuthGuard,
     RolesGuard,
     PermissionsGuard,
+    CaptchaGuard,
+    CaptchaService,
     MailService,
     PasswordStrengthService,
     PasswordHistoryService,
@@ -87,6 +96,7 @@ import { Sep10Service } from './sep10.service';
     AuthService,
     GoogleOidcService,
     Sep10Service,
+    TrustedDevicesService,
     MailService,
     JwtAuthGuard,
     RolesGuard,

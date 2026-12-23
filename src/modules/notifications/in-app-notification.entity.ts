@@ -14,6 +14,7 @@ export enum InAppNotificationType {
   DISPUTE_STATUS_CHANGED = 'dispute_status_changed',
   SETTLEMENT_PAID = 'settlement_paid',
   SECURITY_ALERT = 'security_alert',
+  PAYOUT_RECONCILIATION_MISMATCH = 'payout_reconciliation_mismatch',
 }
 
 @Entity('in_app_notifications')

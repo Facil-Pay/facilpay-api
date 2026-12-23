@@ -30,6 +30,12 @@ export class UpdateSettingsDto {
   @Transform(({ obj }) => obj.require2fa)
   require2fa?: boolean;
 
+  @ApiPropertyOptional({ default: true, description: 'Allow team members to trust a device and skip 2FA on it for 30 days. Set false (typically with require2fa) to always prompt for the second factor.' })
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  @Transform(({ obj }) => obj.allowTrustedDevices)
+  allowTrustedDevices?: boolean;
+
   @ApiPropertyOptional({ description: 'Expire inactive sessions after this many minutes. Null disables idle expiration.', nullable: true, minimum: 1, maximum: 43200 })
   @IsOptional()
   @IsInt()

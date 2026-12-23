@@ -8,11 +8,13 @@ import {
 } from 'typeorm';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CURRENT_API_VERSION } from '../payload-serializers/registry';
+import { DEFAULT_PAYLOAD_STYLE, WEBHOOK_PAYLOAD_STYLES } from '../payload-serializers/thin';
+import type { WebhookPayloadStyle } from '../payload-serializers/thin';
 import { encryptedHeadersTransformer } from '../header-security';
 import {
   DEFAULT_SIGNATURE_SCHEME,
   WEBHOOK_SIGNATURE_SCHEMES,
-  WebhookSignatureScheme,
+  type WebhookSignatureScheme,
 } from '../webhook-signing';
 
 export const WEBHOOK_EVENT_TYPES = [
@@ -94,6 +96,14 @@ export class WebhookEndpoint {
   @ApiProperty({ example: ['payment.created', 'payment.completed'], type: [String] })
   events: WebhookEventType[];
 
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  @ApiPropertyOptional({
+    description: 'Only matching events are delivered; others are logged as skipped',
+    example: 'amount > 1000 AND currency = "USD"',
+    nullable: true,
+  })
+  filter: string | null;
+
   @Column({ default: true })
   @ApiProperty({ example: true })
   isActive: boolean;
@@ -132,12 +142,21 @@ export class WebhookEndpoint {
   @Column({ type: 'timestamp', nullable: true })
   lastFailureAt: Date | null;
 
-  @Column({ length: 64, nullable: true })
+  @Column({ type: 'varchar', length: 64, nullable: true })
   disabledReason: string | null;
 
   @Column({ length: 20, default: CURRENT_API_VERSION })
   @ApiProperty({ example: '2026-09-01', description: 'Payload version for this endpoint' })
   apiVersion: string;
+
+  @Column({ type: 'varchar', length: 16, default: DEFAULT_PAYLOAD_STYLE })
+  @ApiProperty({
+    enum: WEBHOOK_PAYLOAD_STYLES,
+    default: DEFAULT_PAYLOAD_STYLE,
+    description:
+      '`snapshot` (default) sends the object as it was when the event fired. `thin` sends only `id`, `type`, `object` (type and id) and `created`; fetch the object from the API.',
+  })
+  payloadStyle: WebhookPayloadStyle = DEFAULT_PAYLOAD_STYLE;
 
   @CreateDateColumn()
   @ApiProperty({ example: '2026-01-26T10:00:00.000Z' })
