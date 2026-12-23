@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Delete,
   Body,
   Param,
   Query,
@@ -72,11 +73,14 @@ export class RecurringPaymentsController {
   @ApiOperation({
     summary: 'Create a recurring payment plan',
     description:
-      'Creates a plan that automatically generates a new payment on the configured interval (daily, weekly, monthly), reusing the normal payment creation and webhook flow for each charge.',
+      'Creates a plan that automatically generates a new payment on the configured interval (daily, weekly, monthly), reusing the normal payment creation and webhook flow for each charge. Optionally set billingAnchorDay (1-31) to bill on a fixed day of the month, or pass planId to inherit amount, currency, interval and trial days from a reusable plan template.',
   })
   @ApiCreatedResponse({
     description: 'Recurring payment plan created.',
     type: RecurringPayment,
+  })
+  @ApiBadRequestResponse({
+    description: 'Invalid anchor day, archived plan, or missing amount.',
   })
   create(@Body() dto: CreateRecurringPaymentDto, @Request() req: any) {
     return this.service.create(dto, req.user.id);
@@ -144,7 +148,7 @@ export class RecurringPaymentsController {
   @ApiOperation({
     summary: 'Update a recurring payment plan',
     description:
-      'Updates amount, interval, and/or description on a plan owned by the caller. Changes apply to future scheduled runs only; already-created payments are unaffected.',
+      'Updates amount, interval, description, and/or billingAnchorDay on a plan owned by the caller. Changes apply to future scheduled runs only; already-created payments are unaffected.',
   })
   @ApiParam({ name: 'id', description: 'Recurring payment plan UUID' })
   @ApiOkResponse({ description: 'Plan updated.', type: RecurringPayment })
@@ -155,6 +159,45 @@ export class RecurringPaymentsController {
     @Request() req: any,
   ) {
     return this.service.update(id, req.user.id, dto);
+  }
+
+  @Post(':id/items')
+  @ApiBearerAuth('bearer')
+  @ApiOperation({
+    summary: 'Add an item to a recurring payment plan',
+    description:
+      'Adds a product/price line item with a quantity to a recurring plan. Mid-cycle additions are prorated for the remainder of the current period.',
+  })
+  @ApiParam({ name: 'id', description: 'Recurring payment plan UUID' })
+  @ApiCreatedResponse({ description: 'Item added to the plan.' })
+  @ApiNotFoundResponse({ description: 'Plan not found.' })
+  @ApiBadRequestResponse({ description: 'Invalid item or plan is not active.' })
+  addItem(
+    @Param('id') id: string,
+    @Body() dto: AddRecurringPaymentItemDto,
+    @Request() req: any,
+  ) {
+    return this.service.addItem(id, req.user.id, dto);
+  }
+
+  @Delete(':id/items/:itemId')
+  @ApiBearerAuth('bearer')
+  @ApiOperation({
+    summary: 'Remove an item from a recurring payment plan',
+    description:
+      'Removes a line item from a recurring plan. Mid-cycle removals are prorated. Removing the last remaining item is rejected.',
+  })
+  @ApiParam({ name: 'id', description: 'Recurring payment plan UUID' })
+  @ApiParam({ name: 'itemId', description: 'Recurring payment item UUID' })
+  @ApiOkResponse({ description: 'Item removed from the plan.' })
+  @ApiNotFoundResponse({ description: 'Plan or item not found.' })
+  @ApiConflictResponse({ description: 'Cannot remove the last remaining item.' })
+  removeItem(
+    @Param('id') id: string,
+    @Param('itemId') itemId: string,
+    @Request() req: any,
+  ) {
+    return this.service.removeItem(id, req.user.id, itemId);
   }
 
   @Post(':id/pause')

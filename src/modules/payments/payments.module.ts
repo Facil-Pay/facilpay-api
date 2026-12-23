@@ -38,8 +38,12 @@ import { DisputeEvidenceService } from './dispute-evidence.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { RecurringPayment } from './recurring-payment.entity';
 import { RecurringPaymentCharge } from './recurring-payment-charge.entity';
+import { RecurringPaymentItem } from './recurring-payment-item.entity';
 import { RecurringPaymentsService } from './recurring-payments.service';
 import { RecurringPaymentsController } from './recurring-payments.controller';
+import { Plan } from './plan.entity';
+import { PlansService } from './plans.service';
+import { PlansController } from './plans.controller';
 import { MerchantFeesController } from './merchant-fees.controller';
 import { InvoiceService } from './invoice.service';
 import { InvoiceReminder } from './invoice-reminder.entity';
@@ -73,6 +77,8 @@ import { PaymentVerificationLog } from './entities/payment-verification-log.enti
       DisputeEvidence,
       RecurringPayment,
       RecurringPaymentCharge,
+      RecurringPaymentItem,
+      Plan,
       SettlementAdjustment,
       InvoiceReminder,
       MerchantSettings,
@@ -96,6 +102,7 @@ import { PaymentVerificationLog } from './entities/payment-verification-log.enti
     PaymentQrController,
     DisputesController,
     RecurringPaymentsController,
+    PlansController,
     MerchantFeesController,
     RefundsController,
     TestModeController,
@@ -111,6 +118,7 @@ import { PaymentVerificationLog } from './entities/payment-verification-log.enti
     CurrencyConfigService,
     PaymentSseService,
     RecurringPaymentsService,
+    PlansService,
     InvoiceService,
     InvoiceReminderService,
     TestnetOnlyGuard,
