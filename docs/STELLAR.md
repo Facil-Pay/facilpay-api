@@ -224,14 +224,15 @@ Returns all Stellar assets configured for the authenticated merchant.
 POST /v1/stellar/assets/trustline
 ```
 
-Adds a trustline for a Stellar asset and marks it as accepted. If the asset already exists for the merchant, it is re-marked as accepted.
+Adds a trustline for a Stellar asset and marks it as accepted. The API reads the issuer account's `home_domain` and checks `/.well-known/stellar.toml` for the asset. If the asset is not listed or the issuer cannot be verified, the request must include `confirmUnverified: true`. Verification is refreshed weekly.
 
 **Request Body**
 
 ```json
 {
   "assetCode": "USDC",
-  "assetIssuer": "GAX3..."
+  "assetIssuer": "GAX3...",
+  "confirmUnverified": false
 }
 ```
 
@@ -239,16 +240,21 @@ Adds a trustline for a Stellar asset and marks it as accepted. If the asset alre
 | ------------ | -------- | -------- | ------------------------------ |
 | `assetCode`  | `string` | Yes      | The asset code (e.g. `USDC`)   |
 | `assetIssuer`| `string` | Yes      | The asset issuer public key    |
+| `confirmUnverified` | `boolean` | No | Explicitly allow enabling the asset when issuer verification fails |
 
 **Response — `200 OK`**
 
 Returns the created or updated `StellarAsset`.
+
+The response includes `isVerified`, `issuerHomeDomain`, and `verificationCheckedAt`. A verified asset has `isVerified: true`; an unverified asset can only be saved when explicitly confirmed.
+Apply migration `1795600000000-AddStellarAssetVerification` to add verification fields. It can be reversed with `npm run migrate:revert`.
 
 **Error Responses**
 
 | Status | Condition             |
 | ------ | --------------------- |
 | `400`  | Missing required fields |
+| `400`  | Issuer verification failed and `confirmUnverified` was not set to `true` |
 | `401`  | Missing or invalid JWT |
 
 ---
