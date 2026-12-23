@@ -11,12 +11,14 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { User } from '../users/user.entity';
 import {
   AnalyticsService,
+  CancellationReasonsAnalyticsResult,
   PaymentAnalyticsResult,
   PaymentLinkSourceAnalyticsResult,
   RefundsDisputesAnalyticsResult,
 } from './analytics.service';
 import { GetPaymentAnalyticsDto } from './dto/get-payment-analytics.dto';
 import { GetPaymentLinkSourceAnalyticsDto } from './dto/get-payment-link-source-analytics.dto';
+import { GetCancellationReasonsAnalyticsDto } from './dto/get-cancellation-reasons-analytics.dto';
 
 @ApiTags('analytics')
 @ApiBearerAuth('bearer')
@@ -71,5 +73,22 @@ export class AnalyticsController {
     @Query() query: GetPaymentLinkSourceAnalyticsDto,
   ): Promise<PaymentLinkSourceAnalyticsResult> {
     return this.analyticsService.getPaymentLinkSourceAnalytics(user.id, query);
+  }
+
+  @Get('cancellation-reasons')
+  @ApiOperation({
+    summary: 'Cancellation reason analytics for recurring plans',
+    description:
+      'Returns the number of cancelled recurring plans grouped by cancellation reason for the authenticated merchant within the requested date range. Cancellations without a reason are grouped under `unspecified`.',
+  })
+  @ApiOkResponse({
+    description: 'Cancellation counts grouped by reason.',
+  })
+  @ApiBadRequestResponse({ description: 'Invalid date range.' })
+  getCancellationReasons(
+    @CurrentUser() user: User,
+    @Query() query: GetCancellationReasonsAnalyticsDto,
+  ): Promise<CancellationReasonsAnalyticsResult> {
+    return this.analyticsService.getCancellationReasons(user.id, query);
   }
 }

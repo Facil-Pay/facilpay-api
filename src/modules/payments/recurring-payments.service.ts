@@ -9,12 +9,13 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import {
+  CancellationReason,
   RecurringPayment,
   RecurringPaymentInterval,
   RecurringPaymentStatus,
 } from './recurring-payment.entity';
-import { RecurringPaymentItem } from './recurring-payment-item.entity';
-import { Plan, PlanStatus } from '../plans/plan.entity';
+import { CouponsService } from '../coupons/coupons.service';
+import { calculateCouponDiscount } from '../coupons/coupon-discount';
 import {
   calculateRecurringPaymentProration,
   RecurringPaymentProrationPreview,
@@ -45,6 +46,13 @@ interface PayerCancellationTokenPayload {
   nonce: string;
 }
 
+export const CANCELLATION_FEEDBACK_MAX_LENGTH = 1000;
+
+export interface CancelRecurringPaymentOptions {
+  reason?: CancellationReason;
+  feedback?: string;
+}
+
 @Injectable()
 export class RecurringPaymentsService {
   private readonly logger: Logger;
@@ -60,6 +68,7 @@ export class RecurringPaymentsService {
     @InjectRepository(Plan)
     private readonly planRepository: Repository<Plan>,
     private readonly paymentsService: PaymentsService,
+    private readonly couponsService: CouponsService,
     private readonly idempotencyService: IdempotencyService,
     private readonly webhooksService: WebhooksService,
     private readonly emailNotificationService: EmailNotificationService,
@@ -127,55 +136,72 @@ export class RecurringPaymentsService {
       trialDays > 0
         ? new Date(trialStartAt.getTime() + trialDays * 24 * 60 * 60 * 1000)
         : null;
-    const firstCycleStart = trialEndsAt ?? trialStartAt;
-    const nextRunAt = billingAnchorDay
-      ? this.computeAnchoredDate(firstCycleStart, billingAnchorDay)
-      : firstCycleStart;
-    const pendingProrationAmount =
-      billingAnchorDay && nextRunAt.getTime() > firstCycleStart.getTime()
-        ? calculateRecurringPaymentProration(
-            Number(amount),
-            Number(amount),
-            firstCycleStart,
-            nextRunAt,
-          ).adjustmentAmount
-        : null;
-    const plan = this.recurringPaymentRepository.create({
-      amount,
-      currency,
-      interval,
-      description: dto.description ?? null,
-      merchantId,
-      customerId,
-      merchantEmail: dto.merchantEmail ?? null,
-      payerEmail: dto.payerEmail ?? null,
-      callbackUrl: dto.callbackUrl ?? null,
-      metadata: dto.metadata ?? null,
-      createdBy,
-      status: trialEndsAt
-        ? RecurringPaymentStatus.TRIALING
-        : RecurringPaymentStatus.ACTIVE,
-      endAt: dto.endAt ? new Date(dto.endAt) : null,
-      maxOccurrences: dto.maxOccurrences ?? null,
-      notifyDaysBefore: dto.notifyDaysBefore ?? 3,
-      consecutiveFailures: 0,
-      occurrences: 0,
-      lastNotifiedCycle: null,
-      payerCancellationEnabled: dto.payerCancellationEnabled ?? true,
-      cancelTokenHash: null,
-      cancelTokenExpiresAt: null,
-      cancelTokenUsedAt: null,
-      trialDays,
-      trialEndsAt,
-      trialEndingNotifiedAt: null,
-      nextRunAt,
-      billingAnchorDay: billingAnchorDay ?? null,
-      templatePlanId: template?.id ?? null,
-      pendingProrationAmount,
-      prorationBaseAmount: pendingProrationAmount !== null ? amount : null,
-    });
+    const nextRunAt = trialEndsAt ?? trialStartAt;
 
-    return this.recurringPaymentRepository.save(plan);
+    let couponId: string | null = null;
+    let couponCode: string | null = null;
+    let couponRedemptionId: string | null = null;
+    if (dto.couponCode) {
+      const coupon = await this.couponsService.validateForRecurringPayment(
+        dto.couponCode,
+        merchantId,
+      );
+      const redemption = await this.couponsService.redeemCoupon(
+        coupon.id,
+        merchantId,
+        customerId ?? undefined,
+      );
+      couponId = coupon.id;
+      couponCode = coupon.code;
+      couponRedemptionId = redemption?.id ?? null;
+    }
+
+    try {
+      const plan = this.recurringPaymentRepository.create({
+        amount: dto.amount,
+        currency: dto.currency,
+        interval: dto.interval,
+        description: dto.description ?? null,
+        merchantId,
+        customerId,
+        merchantEmail: dto.merchantEmail ?? null,
+        payerEmail: dto.payerEmail ?? null,
+        callbackUrl: dto.callbackUrl ?? null,
+        metadata: dto.metadata ?? null,
+        createdBy,
+        status: trialEndsAt
+          ? RecurringPaymentStatus.TRIALING
+          : RecurringPaymentStatus.ACTIVE,
+        endAt: dto.endAt ? new Date(dto.endAt) : null,
+        maxOccurrences: dto.maxOccurrences ?? null,
+        notifyDaysBefore: dto.notifyDaysBefore ?? 3,
+        consecutiveFailures: 0,
+        occurrences: 0,
+        lastNotifiedCycle: null,
+        payerCancellationEnabled: dto.payerCancellationEnabled ?? true,
+        cancelTokenHash: null,
+        cancelTokenExpiresAt: null,
+        cancelTokenUsedAt: null,
+        trialDays,
+        trialEndsAt,
+        trialEndingNotifiedAt: null,
+        nextRunAt,
+        couponId,
+        couponCode,
+        couponCyclesApplied: 0,
+        couponDiscountTotal: 0,
+      });
+
+      return await this.recurringPaymentRepository.save(plan);
+    } catch (error) {
+      if (couponId) {
+        await this.couponsService.releaseRedemption(
+          couponId,
+          couponRedemptionId ?? undefined,
+        );
+      }
+      throw error;
+    }
   }
 
   async findAll(createdBy: string): Promise<RecurringPayment[]> {
@@ -394,13 +420,20 @@ export class RecurringPaymentsService {
     return this.recurringPaymentRepository.save(plan);
   }
 
-  async cancel(id: string, createdBy: string): Promise<RecurringPayment> {
+  async cancel(
+    id: string,
+    createdBy: string,
+    options: CancelRecurringPaymentOptions = {},
+  ): Promise<RecurringPayment> {
+    const { reason, feedback } = this.validateCancellationInputs(options);
     const plan = await this.findOne(id, createdBy);
     if (plan.status === RecurringPaymentStatus.CANCELLED) {
       throw new ConflictException('Plan is already cancelled');
     }
     plan.status = RecurringPaymentStatus.CANCELLED;
     plan.cancelledAt = new Date();
+    plan.cancellationReason = reason ?? null;
+    plan.cancellationFeedback = feedback ?? null;
     const saved = await this.recurringPaymentRepository.save(plan);
     if (plan.merchantId) {
       await this.webhooksService.dispatchEventToMerchant(
@@ -408,10 +441,43 @@ export class RecurringPaymentsService {
         'recurring.cancelled',
         {
           planId: plan.id,
+          reason: plan.cancellationReason ?? undefined,
         },
       );
     }
     return saved;
+  }
+
+  private validateCancellationInputs(options: CancelRecurringPaymentOptions): {
+    reason?: CancellationReason;
+    feedback?: string;
+  } {
+    const { reason, feedback } = options ?? {};
+    if (
+      reason !== undefined &&
+      reason !== null &&
+      !Object.values(CancellationReason).includes(reason)
+    ) {
+      throw new BadRequestException(
+        `Invalid cancellation reason. Allowed values: ${Object.values(
+          CancellationReason,
+        ).join(', ')}`,
+      );
+    }
+    if (feedback !== undefined && feedback !== null) {
+      if (typeof feedback !== 'string') {
+        throw new BadRequestException('Cancellation feedback must be a string');
+      }
+      if (feedback.length > CANCELLATION_FEEDBACK_MAX_LENGTH) {
+        throw new BadRequestException(
+          `Cancellation feedback must be at most ${CANCELLATION_FEEDBACK_MAX_LENGTH} characters`,
+        );
+      }
+    }
+    return {
+      reason: reason ?? undefined,
+      feedback: feedback ?? undefined,
+    };
   }
 
   async getPayerCancellation(token: string) {
@@ -425,11 +491,15 @@ export class RecurringPaymentsService {
     };
   }
 
-  async cancelWithToken(token: string): Promise<{
+  async cancelWithToken(
+    token: string,
+    options: CancelRecurringPaymentOptions = {},
+  ): Promise<{
     planId: string;
     status: RecurringPaymentStatus;
     cancelledAt: Date;
   }> {
+    const { reason, feedback } = this.validateCancellationInputs(options);
     const { payload } = await this.validatePayerCancellationToken(token);
     const now = new Date();
     const tokenHash = createHash('sha256').update(token).digest('hex');
@@ -440,6 +510,8 @@ export class RecurringPaymentsService {
         status: RecurringPaymentStatus.CANCELLED,
         cancelledAt: now,
         cancelTokenUsedAt: now,
+        cancellationReason: reason ?? null,
+        cancellationFeedback: feedback ?? null,
       })
       .where('"id" = :id', { id: payload.planId })
       .andWhere('"cancelTokenHash" = :tokenHash', { tokenHash })
@@ -469,7 +541,10 @@ export class RecurringPaymentsService {
       await this.webhooksService.dispatchEventToMerchant(
         plan.merchantId,
         'recurring.cancelled',
-        { planId: plan.id },
+        {
+          planId: plan.id,
+          reason: plan.cancellationReason ?? undefined,
+        },
       );
     }
     return {
@@ -634,7 +709,8 @@ export class RecurringPaymentsService {
     const scheduledFor = plan.nextRunAt;
     const idempotencyKey = `recurring-payment:${plan.id}:${scheduledFor.toISOString()}`;
     const prorationAmount = Number(plan.pendingProrationAmount ?? 0);
-    const chargeAmount = Number((Number(plan.amount) + prorationAmount).toFixed(2));
+    const grossAmount = Number((Number(plan.amount) + prorationAmount).toFixed(2));
+    const cycleNumber = (plan.occurrences ?? 0) + 1;
     let chargeAttempt: RecurringPaymentCharge | null = null;
 
     try {
@@ -642,27 +718,25 @@ export class RecurringPaymentsService {
         plan.status = RecurringPaymentStatus.ACTIVE;
       }
 
-      const items = await this.recurringPaymentItemRepository.findBy({
-        recurringPaymentId: plan.id,
-      });
-      const itemBreakdown = items.length
-        ? items.map((item) => ({
-            itemId: item.id,
-            productId: item.productId,
-            price: Number(item.price),
-            quantity: item.quantity,
-            subtotal: Number((Number(item.price) * item.quantity).toFixed(2)),
-          }))
-        : null;
+      const couponDiscount = await this.computeCycleCouponDiscount(
+        plan,
+        grossAmount,
+        cycleNumber,
+      );
+      const discountAmount = couponDiscount.discountAmount;
+      const chargeAmount = couponDiscount.chargedAmount;
 
       chargeAttempt = await this.recurringPaymentChargeRepository.save(
         this.recurringPaymentChargeRepository.create({
           recurringPaymentId: plan.id,
-          cycleNumber: (plan.occurrences ?? 0) + 1,
+          cycleNumber,
           paymentId: null,
           amount: chargeAmount,
           prorationAmount,
-          itemBreakdown,
+          couponId: couponDiscount.applied ? plan.couponId ?? null : null,
+          couponCode: couponDiscount.applied ? plan.couponCode ?? null : null,
+          discountAmount,
+          chargedAmount: chargeAmount,
           status: RecurringPaymentChargeStatus.PENDING,
           failureReason: null,
         }),
@@ -673,6 +747,7 @@ export class RecurringPaymentsService {
         scheduledFor: scheduledFor.toISOString(),
         amount: chargeAmount,
         prorationAmount,
+        discountAmount,
       };
       const existing = await this.idempotencyService.checkKey(
         idempotencyKey,
@@ -730,6 +805,12 @@ export class RecurringPaymentsService {
 
       plan.lastRunAt = scheduledFor;
       plan.occurrences = (plan.occurrences ?? 0) + 1;
+      if (couponDiscount.applied) {
+        plan.couponCyclesApplied = (plan.couponCyclesApplied ?? 0) + 1;
+        plan.couponDiscountTotal = Number(
+          (Number(plan.couponDiscountTotal ?? 0) + discountAmount).toFixed(2),
+        );
+      }
       plan.pendingProrationAmount = null;
       plan.prorationBaseAmount = null;
       const nextRunAt = this.computeNextRunAt(
@@ -812,6 +893,63 @@ export class RecurringPaymentsService {
         );
       }
     }
+  }
+
+  /**
+   * Determines whether the plan's coupon applies to the given cycle and, if so,
+   * computes the discount for that cycle. Supports `once`, `repeating`
+   * (limited to `durationInCycles`) and `forever` coupon durations.
+   */
+  private async computeCycleCouponDiscount(
+    plan: RecurringPayment,
+    grossAmount: number,
+    cycleNumber: number,
+  ): Promise<{
+    applied: boolean;
+    discountAmount: number;
+    chargedAmount: number;
+  }> {
+    const noDiscount = {
+      applied: false,
+      discountAmount: 0,
+      chargedAmount: grossAmount,
+    };
+    if (!plan.couponId) {
+      return noDiscount;
+    }
+
+    const coupon = await this.couponsService.findById(plan.couponId);
+    if (!coupon) {
+      return noDiscount;
+    }
+
+    const cyclesApplied = plan.couponCyclesApplied ?? 0;
+    const duration = coupon.duration ?? 'once';
+    let applies = false;
+    if (duration === 'forever') {
+      applies = true;
+    } else if (duration === 'once') {
+      applies = cyclesApplied < 1;
+    } else if (duration === 'repeating') {
+      const limit = coupon.durationInCycles ?? 0;
+      applies = cyclesApplied < limit;
+    }
+
+    if (!applies) {
+      return noDiscount;
+    }
+
+    const discountAmount = Number(
+      calculateCouponDiscount(grossAmount, coupon).toFixed(2),
+    );
+    const chargedAmount = Number(
+      Math.max(0, grossAmount - discountAmount).toFixed(2),
+    );
+    return {
+      applied: discountAmount > 0,
+      discountAmount,
+      chargedAmount,
+    };
   }
 
   private async notifyPlanPaused(plan: RecurringPayment): Promise<void> {
