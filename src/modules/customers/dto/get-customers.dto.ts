@@ -93,11 +93,22 @@ export class GetCustomersDto {
   marketingConsent?: 'unknown' | 'granted' | 'revoked';
 })
   tag?: string;
+
   @IsString()
   @IsOptional()
   @ApiPropertyOptional({
-    description: 'Filter by marketing consent status',
-    enum: ['unknown', 'granted', 'revoked'],
+    description: 'Sort field (createdAt or lifetimeValue)',
+    enum: ['createdAt', 'lifetimeValue'],
+    default: 'createdAt',
   })
-  marketingConsent?: 'unknown' | 'granted' | 'revoked';
+  sortBy?: 'createdAt' | 'lifetimeValue';
+
+  @IsString()
+  @IsOptional()
+  @ApiPropertyOptional({
+    description: 'Sort direction',
+    enum: ['ASC', 'DESC'],
+    default: 'DESC',
+  })
+  sortOrder?: 'ASC' | 'DESC';
 }

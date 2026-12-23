@@ -40,15 +40,17 @@ export class Customer {
   @Column({ type: 'text', array: true, default: () => "'{}'" })
   tags: string[];
 
-  @Column({
-    type: 'jsonb',
-    default: () => "'{\"status\":\"unknown\",\"source\":null,\"updatedAt\":null}'",
-  })
-  marketingConsent: {
-    status: 'unknown' | 'granted' | 'revoked';
-    source: string | null;
-    updatedAt: string | null;
-  } = { status: 'unknown', source: null, updatedAt: null };
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  lifetimeValue: Record<string, number> = {};
+
+  @Column({ type: 'integer', default: 0 })
+  paymentCount: number = 0;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  firstPaymentAt: Date | null = null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  lastPaymentAt: Date | null = null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
