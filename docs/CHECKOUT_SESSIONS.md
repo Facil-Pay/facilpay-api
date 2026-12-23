@@ -6,6 +6,11 @@ Checkout sessions provide a hosted, one-time payment page for collecting payment
 
 Sessions have a status lifecycle: `OPEN` → `COMPLETE` or `EXPIRED`. Merchants can manually expire open sessions.
 
+Session creation accepts an optional `storefrontId`. If omitted, the
+merchant's default storefront is used. Hosted checkout uses the selected
+storefront's branding and verified custom domain, and the public session
+response includes its support email and URL.
+
 ---
 
 ## Session Object

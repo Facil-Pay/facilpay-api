@@ -13,13 +13,17 @@ export type ExportType =
   | 'refunds'
   | 'ledger'
   | 'checkout_sessions'
+  | 'payout_reconciliation'
   | 'quickbooks_iif'
   | 'quickbooks_csv'
   | 'xero_csv';
 
+type AccountingExportType = 'quickbooks_iif' | 'quickbooks_csv' | 'xero_csv';
+
+/** Exports read straight from one table. */
 type StandardExportType = Exclude<
   ExportType,
-  'quickbooks_iif' | 'quickbooks_csv' | 'xero_csv'
+  AccountingExportType | 'payout_reconciliation'
 >;
 
 /**
@@ -59,6 +63,8 @@ export interface ExportFilters {
   to?: string;
   status?: string;
   currency?: string;
+  /** Restrict customer exports to members of a dynamic customer segment. */
+  segmentId?: string;
   [key: string]: unknown;
 }
 
@@ -152,8 +158,200 @@ export interface ExportsSource {
   ): Promise<AccountingAccountMappings>;
 }
 
+/**
+ * Allowlisted fields and operators for dynamic customer segment rules.
+ * Mirrors the validation performed by the customer segments module so the
+ * export filter can reuse the same membership SQL.
+ */
+export const SEGMENT_RULE_FIELDS = [
+  'spend',
+  'paymentCount',
+  'tags',
+  'country',
+  'lastPayment',
+] as const;
+
+export type SegmentRuleField = (typeof SEGMENT_RULE_FIELDS)[number];
+
+export const SEGMENT_RULE_OPERATORS = [
+  'eq',
+  'neq',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'in',
+  'contains',
+] as const;
+
+export type SegmentRuleOperator = (typeof SEGMENT_RULE_OPERATORS)[number];
+
+export interface SegmentRule {
+  field: SegmentRuleField;
+  operator: SegmentRuleOperator;
+  value: unknown;
+}
+
+export interface CustomerSegmentRecord {
+  id: string;
+  merchantId: string;
+  name: string;
+  rules: SegmentRule[];
+}
+
+const SEGMENT_RULE_FIELD_SET: ReadonlySet<string> = new Set(SEGMENT_RULE_FIELDS);
+const SEGMENT_RULE_OPERATOR_SET: ReadonlySet<string> = new Set(SEGMENT_RULE_OPERATORS);
+
+/**
+ * Validate a raw segment rule set against the allowlist. Throws a
+ * BadRequestException when a rule references an unknown field or operator.
+ */
+export function validateSegmentRules(rules: unknown): SegmentRule[] {
+  if (!Array.isArray(rules)) {
+    throw new BadRequestException('Segment rules must be an array');
+  }
+  return rules.map((rule, index) => {
+    if (!rule || typeof rule !== 'object') {
+      throw new BadRequestException(`Segment rule at index ${index} must be an object`);
+    }
+    const { field, operator, value } = rule as Record<string, unknown>;
+    if (typeof field !== 'string' || !SEGMENT_RULE_FIELD_SET.has(field)) {
+      throw new BadRequestException(`Unsupported segment rule field: ${String(field)}`);
+    }
+    if (typeof operator !== 'string' || !SEGMENT_RULE_OPERATOR_SET.has(operator)) {
+      throw new BadRequestException(`Unsupported segment rule operator: ${String(operator)}`);
+    }
+    if (value === undefined || value === null) {
+      throw new BadRequestException(`Segment rule at index ${index} requires a value`);
+    }
+    return {
+      field: field as SegmentRuleField,
+      operator: operator as SegmentRuleOperator,
+      value,
+    };
+  });
+}
+
+/**
+ * Build the SQL predicate (and bound parameters) that selects customers
+ * belonging to a segment. Membership is computed entirely in SQL so the
+ * export never loads the full customer set into memory.
+ *
+ * The returned fragment references the customer alias `c` and expects the
+ * merchant id to be bound as the first parameter.
+ */
+export function buildSegmentMembershipSql(
+  rules: SegmentRule[],
+  merchantParamIndex: number,
+): { sql: string; params: unknown[] } {
+  const params: unknown[] = [];
+  const merchantRef = `$${merchantParamIndex}`;
+  const clauses: string[] = [];
+
+  for (const rule of rules) {
+    switch (rule.field) {
+      case 'spend': {
+        const amount = Number(rule.value);
+        if (!Number.isFinite(amount)) {
+          throw new BadRequestException('Segment spend rule requires a numeric value');
+        }
+        params.push(amount);
+        const ref = `$${merchantParamIndex + params.length}`;
+        const op = comparisonOperator(rule.operator);
+        clauses.push(
+          `(SELECT COALESCE(SUM(p."amount"), 0) FROM "payments" p WHERE p."customerId" = c."id" AND p."merchantId" = ${merchantRef} AND p."status" = 'COMPLETED') ${op} ${ref}`,
+        );
+        break;
+      }
+      case 'paymentCount': {
+        const count = Number(rule.value);
+        if (!Number.isFinite(count)) {
+          throw new BadRequestException('Segment paymentCount rule requires a numeric value');
+        }
+        params.push(count);
+        const ref = `$${merchantParamIndex + params.length}`;
+        const op = comparisonOperator(rule.operator);
+        clauses.push(
+          `(SELECT COUNT(*) FROM "payments" p WHERE p."customerId" = c."id" AND p."merchantId" = ${merchantRef} AND p."status" = 'COMPLETED') ${op} ${ref}`,
+        );
+        break;
+      }
+      case 'tags': {
+        if (rule.operator === 'in' || rule.operator === 'eq') {
+          const values = Array.isArray(rule.value) ? rule.value : [rule.value];
+          if (values.length === 0) {
+            throw new BadRequestException('Segment tags rule requires at least one value');
+          }
+          params.push(values.map((v) => String(v)));
+          const ref = `$${merchantParamIndex + params.length}`;
+          clauses.push(`c."tags" && ${ref}::text[]`);
+        } else if (rule.operator === 'contains') {
+          params.push(String(rule.value));
+          const ref = `$${merchantParamIndex + params.length}`;
+          clauses.push(`${ref} = ANY(c."tags")`);
+        } else {
+          throw new BadRequestException(`Unsupported operator for tags: ${rule.operator}`);
+        }
+        break;
+      }
+      case 'country': {
+        if (rule.operator === 'in') {
+          const values = Array.isArray(rule.value) ? rule.value : [rule.value];
+          params.push(values.map((v) => String(v)));
+          const ref = `$${merchantParamIndex + params.length}`;
+          clauses.push(`c."country" = ANY(${ref}::text[])`);
+        } else {
+          params.push(String(rule.value));
+          const ref = `$${merchantParamIndex + params.length}`;
+          const op = comparisonOperator(rule.operator);
+          clauses.push(`c."country" ${op} ${ref}`);
+        }
+        break;
+      }
+      case 'lastPayment': {
+        params.push(String(rule.value));
+        const ref = `$${merchantParamIndex + params.length}`;
+        const op = comparisonOperator(rule.operator);
+        clauses.push(
+          `(SELECT MAX(p."createdAt") FROM "payments" p WHERE p."customerId" = c."id" AND p."merchantId" = ${merchantRef} AND p."status" = 'COMPLETED') ${op} ${ref}::timestamptz`,
+        );
+        break;
+      }
+      default:
+        throw new BadRequestException(`Unsupported segment rule field: ${String(rule.field)}`);
+    }
+  }
+
+  return {
+    sql: clauses.length > 0 ? clauses.join(' AND ') : 'TRUE',
+    params,
+  };
+}
+
+function comparisonOperator(operator: SegmentRuleOperator): string {
+  switch (operator) {
+    case 'eq':
+      return '=';
+    case 'neq':
+      return '<>';
+    case 'gt':
+      return '>';
+    case 'gte':
+      return '>=';
+    case 'lt':
+      return '<';
+    case 'lte':
+      return '<=';
+    default:
+      throw new BadRequestException(`Unsupported comparison operator: ${operator}`);
+  }
+}
+
 export class DatabaseExportsSource implements ExportsSource {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly payoutReconciliation?: PayoutReconciliationExportSource,
+  ) {}
 
   async getAccountMappings(
     merchantId: string,
@@ -192,6 +390,13 @@ export class DatabaseExportsSource implements ExportsSource {
 
     if (isAccountingExport(resource)) {
       yield* this.streamAccountingRows(filters, batchSize, merchantId);
+      return;
+    }
+    if (resource === 'payout_reconciliation') {
+      if (!this.payoutReconciliation) {
+        throw new Error('Payout reconciliation exports are not configured');
+      }
+      yield* this.payoutReconciliation.streamExportRows(merchantId, filters, batchSize);
       return;
     }
 
@@ -257,6 +462,18 @@ export class DatabaseExportsSource implements ExportsSource {
       conditions.push(`${currencyAlias}."currency" = $${params.length}`);
     }
 
+    if (resource === 'customers' && filters.segmentId !== undefined) {
+      const segmentId = filters.segmentId;
+      if (typeof segmentId !== 'string' || segmentId.trim().length === 0) {
+        throw new BadRequestException('segmentId must be a non-empty string');
+      }
+      const segment = await this.loadSegment(segmentId, merchantId);
+      const rules = validateSegmentRules(segment.rules);
+      const membership = buildSegmentMembershipSql(rules, 1);
+      params.push(...membership.params);
+      conditions.push(`(${membership.sql})`);
+    }
+
     const orderAlias = query.alias;
     const sql = `SELECT ${query.select}
                    FROM ${query.from}
@@ -271,6 +488,29 @@ export class DatabaseExportsSource implements ExportsSource {
       offset += rows.length;
       if (rows.length < batchSize) return;
     }
+  }
+
+  /**
+   * Load a customer segment and verify it belongs to the merchant. Throws a
+   * BadRequestException for unknown or foreign segments so the caller gets a
+   * clear 400 rather than an empty export.
+   */
+  private async loadSegment(
+    segmentId: string,
+    merchantId: string,
+  ): Promise<CustomerSegmentRecord> {
+    const rows = await this.dataSource.query(
+      'SELECT "id", "merchantId", "name", "rules" FROM "customer_segments" WHERE "id" = $1',
+      [segmentId],
+    );
+    const segment = rows[0] as CustomerSegmentRecord | undefined;
+    if (!segment) {
+      throw new BadRequestException(`Unknown customer segment: ${segmentId}`);
+    }
+    if (segment.merchantId !== merchantId) {
+      throw new BadRequestException('Customer segment belongs to another merchant');
+    }
+    return segment;
   }
 
   private async *streamAccountingRows(
@@ -627,7 +867,7 @@ export function normalizeCheckoutSessionRow(
 
 export function sanitizeCsvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
-  let str = value instanceof Date ? value.toISOString() : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  let str = value instanceof Date ? value.toISOString() : String(value);
   // Plain signed numbers (e.g. ledger deltas like -92.50) cannot execute as formulas.
   if (/^[=+\-@]/.test(str) && !/^-\d+(\.\d+)?$/.test(str)) str = `'${str}`;
   if (/[",\n\r]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
@@ -635,7 +875,9 @@ export function sanitizeCsvCell(value: unknown): string {
 }
 
 /**
- * Serialise rows to CSV using the given column order, header row first.
+ * Flatten checkout session consent fields so they are exported as scalar
+ * columns (consentCollection, termsUrl, consentGivenAt, consentIp) rather than
+ * nested JSON.
  */
 export function buildCsv(columns: string[], rows: object[]): string {
   const lines = [columns.map(sanitizeCsvCell).join(',')];
@@ -657,7 +899,7 @@ export function buildCsv(columns: string[], rows: object[]): string {
  *
  * The heavy lifting runs in a BullMQ worker so the request thread never builds
  * the file. Rows are streamed in batches to keep memory bounded regardless of
-  * how many records match the filters.
+  how many records match the filters.
  */
 @Injectable()
 export class ExportsService {
@@ -714,338 +956,4 @@ export class ExportsService {
     if (format !== 'csv' && format !== 'pdf' && format !== 'iif') {
       throw new BadRequestException(`Unsupported export format: ${format}`);
     }
-    if (isAccountingExport(input.type) && format !== accountingFormat) {
-      throw new BadRequestException(
-        `Export type ${input.type} requires the ${accountingFormat} format`,
-      );
-    }
-    if (!isAccountingExport(input.type) && format === 'iif') {
-      throw new BadRequestException('The iif format is only supported for accounting exports');
-    }
-
-    let accountMappings: AccountingAccountMappings | null = null;
-    if (isAccountingExport(input.type)) {
-      accountMappings = await this.getAccountMappings(input.ownerId);
-      if (!accountMappings) {
-        throw new BadRequestException(
-          'Configure accounting account mappings before creating this export',
-        );
-      }
-    }
-
-    const now = new Date().toISOString();
-    const record: ExportRecord = {
-      id: randomUUID(),
-      type: input.type,
-      format,
-      filters: {
-        ...input.filters,
-        ...(accountMappings ? { accountMappings } : {}),
-        merchantId: input.ownerId,
-      },
-      ownerId: input.ownerId,
-      status: 'queued',
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.records.set(record.id, record);
-
-    await this.queue.add(
-      'export',
-      { id: record.id },
-      { removeOnComplete: true, removeOnFail: false },
-    );
-
-    return this.toView(record);
-  }
-
-  async getAccountMappings(
-    merchantId: string,
-  ): Promise<AccountingAccountMappings | null> {
-    if (!this.source?.getAccountMappings) {
-      throw new Error('Accounting account mappings are not configured');
-    }
-    return this.source.getAccountMappings(merchantId);
-  }
-
-  async saveAccountMappings(
-    merchantId: string,
-    mappings: AccountingAccountMappings,
-  ): Promise<AccountingAccountMappings> {
-    if (!mappings || typeof mappings !== 'object') {
-      throw new BadRequestException('Accounting account mappings are required');
-    }
-    const keys: (keyof AccountingAccountMap)[] = [
-      'payments',
-      'fees',
-      'refunds',
-      'payouts',
-      'clearing',
-    ];
-    const normalizeMap = (platform: keyof AccountingAccountMappings) => {
-      const current = mappings[platform];
-      if (!current || typeof current !== 'object') {
-        throw new BadRequestException(`The ${platform} account mappings are required`);
-      }
-      const normalized: AccountingAccountMap = {
-        payments: '',
-        fees: '',
-        refunds: '',
-        payouts: '',
-        clearing: '',
-      };
-      for (const key of keys) {
-        const value = current[key];
-        if (typeof value !== 'string' || value.trim().length === 0 || value.trim().length > 100) {
-          throw new BadRequestException(
-            `Account mapping "${platform}.${key}" must be a non-empty string of at most 100 characters`,
-          );
-        }
-        normalized[key] = value.trim();
-      }
-      return normalized;
-    };
-    const normalized: AccountingAccountMappings = {
-      quickbooks: normalizeMap('quickbooks'),
-      xero: normalizeMap('xero'),
-    };
-    if (!this.source?.saveAccountMappings) {
-      throw new Error('Accounting account mappings are not configured');
-    }
-    return this.source.saveAccountMappings(merchantId, normalized);
-  }
-
-  /**
-   * Return the status of an export. Only the owner may read it.
-   */
-  async getExport(id: string, ownerId: string): Promise<ExportJobView> {
-    const record = this.requireOwned(id, ownerId);
-    return this.toView(record);
-  }
-
-  /**
-   * Resolve a download for the owner. Returns the file path and metadata so
-   * the controller can stream it.
-   */
-  async getDownload(id: string, ownerId: string): Promise<{ filePath: string; fileName: string }> {
-    const record = this.requireOwned(id, ownerId);
-    if (record.status !== 'completed' || !record.filePath) {
-      throw new BadRequestException('Export is not ready for download');
-    }
-    if (record.expiresAt && Date.parse(record.expiresAt) <= Date.now()) {
-      throw new ForbiddenException('Download link has expired');
-    }
-    return {
-      filePath: record.filePath,
-      fileName: `${record.type}-export-${record.id}.${record.format}`,
-    };
-  }
-
-  /**
-   * Verify a signed download token. Tokens are owner-bound and expire with the
-   * file, so a leaked link cannot be reused by another user.
-   */
-  verifyDownloadToken(id: string, ownerId: string, expiresAt: number, token: string): boolean {
-    const expected = this.signDownloadToken(id, ownerId, expiresAt);
-    const a = Buffer.from(expected);
-    const b = Buffer.from(token ?? '');
-    if (a.length !== b.length) return false;
-    return timingSafeEqual(a, b);
-  }
-
-  /**
-   * Build a signed, expiring download URL for a completed export.
-   */
-  buildDownloadUrl(id: string, ownerId: string): string {
-    const record = this.requireOwned(id, ownerId);
-    const expiresAt = Date.parse(record.expiresAt ?? new Date().toISOString());
-    const token = this.signDownloadToken(record.id, record.ownerId, expiresAt);
-    const base = this.publicBaseUrl.replace(/\/$/, '');
-    return `${base}/v1/exports/${record.id}/download?expires=${expiresAt}&token=${token}`;
-  }
-
-  async openDownload(
-    ownerId: string,
-    id: string,
-    expires: number,
-    token: string,
-  ): Promise<{ stream: NodeJS.ReadableStream; filename: string; contentType: string }> {
-    const record = this.requireOwned(id, ownerId);
-    if (!Number.isFinite(expires) || Date.now() >= expires || !record.expiresAt || Date.parse(record.expiresAt) !== expires) {
-      throw new ForbiddenException('Download link has expired');
-    }
-    if (!this.verifyDownloadToken(id, ownerId, expires, token)) {
-      throw new ForbiddenException('Invalid download token');
-    }
-    if (record.status !== 'completed' || !record.filePath) {
-      throw new BadRequestException('Export is not ready for download');
-    }
-    return {
-      stream: createReadStream(record.filePath),
-      filename: `${record.type}-export-${record.id}.${record.format}`,
-      contentType:
-        record.format === 'csv'
-          ? 'text/csv; charset=utf-8'
-          : record.format === 'iif'
-            ? 'application/x-iif'
-            : 'application/pdf',
-    };
-  }
-
-  /**
-   * Delete files whose retention window has passed. Intended to be called by a
-   * scheduled task; safe to invoke repeatedly.
-   */
-  async purgeExpired(): Promise<number> {
-    const now = Date.now();
-    let removed = 0;
-    for (const record of this.records.values()) {
-      if (record.expiresAt && Date.parse(record.expiresAt) <= now) {
-        if (record.filePath) {
-          await this.storage.remove(this.storageKey(record.id));
-        }
-        this.records.delete(record.id);
-        removed += 1;
-      }
-    }
-    return removed;
-  }
-
-  /**
-   * Worker entry point. Streams rows in batches, writes the file through the
-   * storage adapter, then notifies the owner.
-   */
-  private async processJob(job: Job): Promise<void> {
-    const record = this.records.get(job.data.id);
-    if (!record) return;
-
-    record.status = 'processing';
-    record.updatedAt = new Date().toISOString();
-
-    try {
-      const { rowCount, filePath } = await this.generateFile(record);
-      const expiresAt = new Date(Date.now() + this.retentionDays * 24 * 60 * 60 * 1000).toISOString();
-
-      record.status = 'completed';
-      record.rowCount = rowCount;
-      record.filePath = filePath;
-      record.expiresAt = expiresAt;
-      record.updatedAt = new Date().toISOString();
-
-      if (this.notifier) {
-        await this.notifier.notifyExportReady(record.ownerId, this.toView(record));
-      }
-    } catch (err) {
-      this.markFailed(record.id, (err as Error)?.message ?? 'export failed');
-      throw err;
-    }
-  }
-
-  /**
-   * Stream rows from the source in batches and serialise them to the requested
-   * format. Memory stays bounded because only one batch is held at a time.
-   */
-  private async generateFile(record: ExportRecord): Promise<{ rowCount: number; filePath: string }> {
-    if (!this.source) {
-      throw new Error('No export source configured');
-    }
-
-    const chunks: string[] = [];
-    const accountingEntries: AccountingEntry[] = [];
-    const isAccounting = isAccountingExport(record.type);
-    let rowCount = 0;
-    const header = EXPORT_COLUMNS[record.type];
-    if (record.format === 'csv' && !isAccounting) {
-      chunks.push(header.map(sanitizeCsvCell).join(',') + '\n');
-    }
-
-    for await (const batch of this.source.streamRows(record.type, record.filters, this.batchSize)) {
-      if (isAccounting) {
-        const mappings = record.filters.accountMappings as
-          | AccountingAccountMappings
-          | undefined;
-        if (!mappings) {
-          throw new Error('Accounting account mappings are missing from the export job');
-        }
-        const platformMappings =
-          record.type === 'xero_csv' ? mappings.xero : mappings.quickbooks;
-        accountingEntries.push(...buildAccountingEntries(batch, platformMappings));
-        rowCount += batch.length;
-        continue;
-      }
-      for (const row of batch) {
-        const normalizedRow =
-          record.type === 'checkout_sessions' ? normalizeCheckoutSessionRow(row) : row;
-        if (record.format === 'csv') {
-          chunks.push(
-            header.map((column) => sanitizeCsvCell(normalizedRow[column])).join(',') + '\n',
-          );
-        } else {
-          chunks.push(JSON.stringify(normalizedRow));
-        }
-        rowCount += 1;
-      }
-    }
-
-    let body = record.format === 'csv' ? chunks.join('') : chunks.join('\n');
-    if (record.type === 'quickbooks_iif') {
-      body = buildQuickBooksIif(accountingEntries);
-    } else if (record.type === 'quickbooks_csv') {
-      body = buildQuickBooksCsv(accountingEntries);
-    } else if (record.type === 'xero_csv') {
-      body = buildXeroCsv(accountingEntries);
-    }
-    const filePath = await this.storage.save(this.storageKey(record.id), body);
-    return { rowCount, filePath };
-  }
-
-  private markFailed(id: string, message: string): void {
-    const record = this.records.get(id);
-    if (!record) return;
-    record.status = 'failed';
-    record.error = message;
-    record.updatedAt = new Date().toISOString();
-    this.logger.error(`Export ${id} failed: ${message}`);
-  }
-
-  private requireOwned(id: string, ownerId: string): ExportRecord {
-    const record = this.records.get(id);
-    if (!record) {
-      throw new NotFoundException('Export not found');
-    }
-    if (record.ownerId !== ownerId) {
-      throw new ForbiddenException('Export belongs to another user');
-    }
-    return record;
-  }
-
-  private toView(record: ExportRecord): ExportJobView {
-    const view: ExportJobView = {
-      id: record.id,
-      type: record.type,
-      format: record.format,
-      status: record.status,
-      ownerId: record.ownerId,
-      createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
-    };
-    if (record.rowCount !== undefined) view.rowCount = record.rowCount;
-    if (record.error !== undefined) view.error = record.error;
-    if (record.status === 'completed' && record.expiresAt) {
-      view.downloadUrl = this.buildDownloadUrl(record.id, record.ownerId);
-      view.expiresAt = record.expiresAt;
-    }
-    return view;
-  }
-
-  private storageKey(id: string): string {
-    return `${id}.export`;
-  }
-
-  private signDownloadToken(id: string, ownerId: string, expiresAt: number): string {
-    return createHmac('sha256', this.signingSecret)
-      .update(`${id}:${ownerId}:${expiresAt}`)
-      .digest('hex');
-  }
-
-}
+    if (isAccountingExport

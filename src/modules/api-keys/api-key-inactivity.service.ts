@@ -1,11 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { ApiKey } from './api-key.entity';
 import { MerchantSettings } from '../merchants/entities/merchant-settings.entity';
 import { User } from '../users/user.entity';
 import { AuditLog } from '../audit-logs/audit-log.entity';
 import { MailService } from '../auth/mail/mail.service';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 const DAY = 86_400_000;
 export function inactivityDeadline(key: Pick<ApiKey, 'lastUsedAt' | 'createdAt'>, days: number): Date {
@@ -17,7 +18,7 @@ export class ApiKeyInactivityService {
   private readonly logger = new Logger(ApiKeyInactivityService.name);
   constructor(private readonly db: DataSource, private readonly mail: MailService) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_2AM)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_2AM)
   async sweep(now = new Date()): Promise<void> {
     const policies = await this.db.getRepository(MerchantSettings).createQueryBuilder('settings')
       .where('settings.apiKeyInactivityDays IS NOT NULL').getMany();

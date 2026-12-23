@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan } from 'typeorm';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'crypto';
 import { encryptSigningSecret } from './request-signing';
@@ -20,6 +20,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { isIpAllowed } from '../merchants/ip-utils';
 import { User } from '../users/user.entity';
 import { EmailNotificationService } from '../notifications/email-notification.service';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 @Injectable()
 export class ApiKeysService {
@@ -307,7 +308,7 @@ export class ApiKeysService {
    * Prune old usage records to prevent unbounded storage growth.
    * Runs daily and removes records older than the configured retention period.
    */
-  @Cron(CronExpression.EVERY_DAY_AT_2AM)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_2AM)
   async pruneOldUsageRecords(): Promise<void> {
     const retentionDays = this.configService.get<number>(
       'API_KEY_USAGE_RETENTION_DAYS',
@@ -327,7 +328,7 @@ export class ApiKeysService {
     }
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_2AM)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_2AM)
   async warnAboutExpiringKeys(): Promise<void> {
     await this.sendExpiryWarnings();
   }

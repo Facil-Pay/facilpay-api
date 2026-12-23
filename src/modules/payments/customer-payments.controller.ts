@@ -17,6 +17,8 @@ import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { GetPaymentsDto } from './dto/get-payments.dto';
 import { PaymentsService } from './payments.service';
+import { SparseFields } from '../../common/decorators/sparse-fields.decorator';
+import { PAYMENT_FIELDS } from './payment-fields';
 
 @ApiTags('customers')
 @Controller('v1/customers')
@@ -24,6 +26,7 @@ export class CustomerPaymentsController {
   constructor(private readonly paymentsService: PaymentsService) {}
 
   @Get(':id/payments')
+  @SparseFields(...PAYMENT_FIELDS)
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('bearer')
   @ApiOperation({

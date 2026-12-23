@@ -47,6 +47,7 @@ export class MerchantSecurityService {
       throw new BadRequestException('apiKeyInactivityDays must be null or an integer between 8 and 3650');
     }
     if (dto.require2fa !== undefined && typeof dto.require2fa !== 'boolean') throw new BadRequestException('require2fa must be boolean');
+    if (dto.allowTrustedDevices !== undefined && typeof dto.allowTrustedDevices !== 'boolean') throw new BadRequestException('allowTrustedDevices must be boolean');
     if (dto.require2fa && !await this.hasSecondFactor(merchantId)) {
       throw new BadRequestException('The owner must enable 2FA or register a passkey first');
     }
@@ -59,7 +60,7 @@ export class MerchantSecurityService {
       if (dto.apiKeyInactivityDays !== undefined && dto.apiKeyInactivityDays !== settings.apiKeyInactivityDays) {
         await manager.getRepository(ApiKey).update({ userId: merchantId, isActive: true }, { inactivityWarningAt: null, inactivityRevokeAt: null });
       }
-      for (const field of ['remindersEnabled', 'reminderOffsets', 'timezone', 'refundApprovalThresholds', 'apiKeyInactivityDays', 'require2fa', 'idleSessionTimeoutMinutes', 'muxedAccountsEnabled', 'lateFee', 'invoiceApprovalRequired'] as const) {
+      for (const field of ['remindersEnabled', 'reminderOffsets', 'timezone', 'refundApprovalThresholds', 'apiKeyInactivityDays', 'require2fa', 'allowTrustedDevices', 'idleSessionTimeoutMinutes', 'muxedAccountsEnabled', 'lateFee', 'invoiceApprovalRequired'] as const) {
         if (dto[field] !== undefined) Object.assign(settings, { [field]: dto[field] });
       }
       if (dto.invoiceApprovalThreshold !== undefined) settings.invoiceApprovalThreshold = dto.invoiceApprovalThreshold === null ? null : dto.invoiceApprovalThreshold.toFixed(2);
@@ -73,7 +74,7 @@ export class MerchantSecurityService {
         }
       }
       await manager.getRepository(AuditLog).save({ actorId: merchantId, actorType: 'user', action: 'merchant.settings.updated', resourceType: 'merchant_settings', resourceId: merchantId,
-        metadata: { require2fa: settings.require2fa, apiKeyInactivityDays: settings.apiKeyInactivityDays } });
+        metadata: { require2fa: settings.require2fa, allowTrustedDevices: settings.allowTrustedDevices, apiKeyInactivityDays: settings.apiKeyInactivityDays } });
       return repo.save(settings);
     });
   }

@@ -10,6 +10,7 @@ import { ProductsModule } from '../products/products.module';
 import { WebhooksModule } from '../webhooks/webhooks.module';
 import { InvoiceAttachment } from './invoice-attachment.entity';
 import { Invoice } from './invoice.entity';
+import { MerchantsModule } from '../merchants/merchants.module';
 import { InvoiceLineItem } from './invoice-line-item.entity';
 import { InvoiceSequence } from './entities/invoice-sequence.entity';
 import { MerchantSettings } from '../merchants/entities/merchant-settings.entity';
@@ -25,6 +26,7 @@ import { InvoicesService } from './invoices.service';
     PaymentsModule,
     ProductsModule,
     WebhooksModule,
+    MerchantsModule,
   ],
   controllers: [InvoicesController, PublicInvoicesController],
   providers: [InvoicesService, InvoiceAccessGuard, PermissionsGuard],

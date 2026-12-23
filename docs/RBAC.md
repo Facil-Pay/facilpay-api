@@ -44,6 +44,13 @@ Every route below first requires a valid JWT. “Built-in role” routes use `Jw
 | `GET /v1/admin/audit-logs` | `ADMIN` | — | Controller-level `@Roles(UserRole.ADMIN)` |
 | `GET /v1/admin/settlements` | `ADMIN` | — | Controller-level `@Roles(UserRole.ADMIN)` |
 | `POST /v1/admin/settlements/run` | `ADMIN` | — | Controller-level `@Roles(UserRole.ADMIN)` |
+| `GET /v1/admin/risk-reviews` | `ADMIN` | — | Controller-level `@Roles(UserRole.ADMIN)` |
+| `GET /v1/admin/risk-reviews/thresholds` | `ADMIN` | — | Controller-level `@Roles(UserRole.ADMIN)` |
+| `POST /v1/admin/risk-reviews/evaluate` | `ADMIN` | — | Controller-level `@Roles(UserRole.ADMIN)` |
+| `GET /v1/admin/risk-reviews/:id` | `ADMIN` | — | Controller-level `@Roles(UserRole.ADMIN)` |
+| `GET /v1/admin/risk-reviews/:id/metrics` | `ADMIN` | — | Controller-level `@Roles(UserRole.ADMIN)` |
+| `POST /v1/admin/risk-reviews/:id/resolve` | `ADMIN` | — | Controller-level `@Roles(UserRole.ADMIN)` |
+| `POST /v1/admin/risk-reviews/:id/escalate` | `ADMIN` | — | Controller-level `@Roles(UserRole.ADMIN)` |
 | `POST /v1/payments/merchant-fee-config/:merchantId` | `ADMIN` | — | `@Roles(UserRole.ADMIN)` |
 | `GET /v1/payments/merchant-fee-config/:merchantId/report` | `ADMIN` | — | `@Roles(UserRole.ADMIN)` |
 | `PATCH /v1/disputes/:id` | `ADMIN` | — | `@Roles(UserRole.ADMIN)` |

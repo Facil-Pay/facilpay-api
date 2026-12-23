@@ -2,8 +2,9 @@ import { IsUrl, IsArray, ArrayNotEmpty, IsEnum, ArrayUnique, IsOptional, IsStrin
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { WEBHOOK_EVENT_TYPES, WebhookEventType } from '../entities/webhook-endpoint.entity';
 import { SUPPORTED_API_VERSIONS, CURRENT_API_VERSION } from '../payload-serializers/registry';
-import { WEBHOOK_SIGNATURE_SCHEMES, type WebhookSignatureScheme } from '../webhook-signing';
-import { FILTER_FIELD_NAMES, MAX_FILTER_LENGTH } from '../event-filter';
+import { DEFAULT_PAYLOAD_STYLE, WEBHOOK_PAYLOAD_STYLES } from '../payload-serializers/thin';
+import type { WebhookPayloadStyle } from '../payload-serializers/thin';
+import { WEBHOOK_SIGNATURE_SCHEMES, WebhookSignatureScheme } from '../webhook-signing';
 import { IsObject } from 'class-validator';
 import { IsIn, ValidateIf, MaxLength } from 'class-validator';
 
@@ -79,16 +80,15 @@ export class CreateWebhookEndpointDto {
   signatureScheme?: WebhookSignatureScheme;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(MAX_FILTER_LENGTH)
-  @ApiPropertyOptional({
-    type: String,
-    description:
-      'Expression an event must match to be delivered: field, comparison, value, joined with AND/OR and parentheses. Fields: ' +
-      FILTER_FIELD_NAMES.join(', ') +
-      '. Other events are logged as skipped.',
-    maxLength: MAX_FILTER_LENGTH,
-    example: 'amount > 1000 AND currency = "USD"',
+  @IsIn(WEBHOOK_PAYLOAD_STYLES, {
+    message: `payloadStyle must be one of: ${WEBHOOK_PAYLOAD_STYLES.join(', ')}`,
   })
-  filter?: string;
+  @ApiPropertyOptional({
+    description:
+      '`snapshot` (default) sends the object as it was when the event fired. `thin` sends only `id`, `type`, `object` (type and id) and `created`; fetch the object from the API.',
+    enum: WEBHOOK_PAYLOAD_STYLES,
+    default: DEFAULT_PAYLOAD_STYLE,
+    example: 'thin',
+  })
+  payloadStyle?: WebhookPayloadStyle;
 }

@@ -29,6 +29,9 @@ whether it is required in production.
 | `WEBAUTHN_RP_ID` | WebAuthn Relying Party ID (domain) | Hostname from `APP_URL` | No | `facilpay.com` |
 | `WEBAUTHN_ORIGIN` | WebAuthn expected origin | `APP_URL` | No | `https://app.facilpay.com` |
 | `WEBAUTHN_RP_NAME` | WebAuthn Relying Party display name | `FacilPay` | No | `FacilPay` |
+| `TRUSTED_DEVICE_SECRET` | HMAC key for trusted-device cookies and security stamps; rotating it revokes all trusted devices | `JWT_SECRET` | No | a long random string |
+| `TRUSTED_DEVICE_COOKIE_SAMESITE` | `SameSite` for the `fp_trusted_device` cookie (`strict`, `lax` or `none`; `none` forces `Secure`) | `strict` | No | `none` |
+| `OAUTH_DEVICE_VERIFICATION_URI` | Dashboard page where merchants enter OAuth device-flow user codes | `${APP_URL}/device` | No | `https://dashboard.facilpay.com/device` |
 
 ## Database
 
@@ -146,6 +149,14 @@ deployment IAM role). The runtime principal must have `sts:AssumeRole` permissio
 on configured merchant roles. See [WEBHOOKS.md](WEBHOOKS.md) for trust policies,
 merchant-specific external IDs, and required queue/event-bus permissions.
 
+## GraphQL
+
+| Variable | Description | Default | Required | Example |
+| --- | --- | --- | --- | --- |
+| `GRAPHQL_MAX_DEPTH` | Deepest nesting a query may use | `8` | No | `6` |
+| `GRAPHQL_MAX_COMPLEXITY` | Highest query cost accepted; list fields multiply by their `limit` | `5000` | No | `2000` |
+| `GRAPHQL_INTROSPECTION` | Allow schema introspection | on, except when `NODE_ENV=production` | No | `true` |
+
 ## API request signing
 
 | Variable | Description | Default | Required | Example |
@@ -173,6 +184,23 @@ Keep the same encryption key on every replica and across deployments. After it c
 | --- | --- | --- | --- | --- |
 | `WEBHOOK_SECRET` | Secret used for HMAC webhook signature verification | *(placeholder)* | **Yes** | a long random string |
 | `WEBHOOK_SECRET_GRACE_PERIOD_HOURS` | Hours the previous endpoint signing secret keeps signing deliveries after `POST /v1/webhooks/:id/rotate-secret` (a request can override it with `gracePeriodHours`) | `24` | No | `48` |
+| `WEBHOOK_CLIENT_CERT_ENCRYPTION_KEY` | Stable, high-entropy secret used to encrypt webhook mTLS client private keys with AES-256-GCM | *(none)* | When merchants upload client certificates | secret-manager supplied random value |
+
+## Merchant risk reviews
+
+See [MERCHANT_RISK_REVIEWS.md](MERCHANT_RISK_REVIEWS.md). A missing or invalid value falls back to the default.
+
+| Variable | Description | Default | Required | Example |
+| --- | --- | --- | --- | --- |
+| `RISK_REVIEW_WINDOW_DAYS` | Evaluation window (whole days) | `7` | No | `7` |
+| `RISK_REVIEW_BASELINE_DAYS` | History before the window used as the volume baseline (whole days) | `28` | No | `28` |
+| `RISK_REVIEW_MIN_PAYMENTS` | Minimum payments in the window before a rate rule can fire | `20` | No | `50` |
+| `RISK_REVIEW_VOLUME_SPIKE_MULTIPLIER` | Window volume ÷ baseline average per window that counts as a spike | `3` | No | `4` |
+| `RISK_REVIEW_VOLUME_SPIKE_MIN_VOLUME` | Ignore spikes below this window volume (per currency) | `1000` | No | `5000` |
+| `RISK_REVIEW_REFUND_RATE_THRESHOLD` | Refund rate (0–1) that raises a review | `0.1` | No | `0.08` |
+| `RISK_REVIEW_DISPUTE_RATE_THRESHOLD` | Dispute rate (0–1) that raises a review | `0.01` | No | `0.0075` |
+| `RISK_REVIEW_FAILED_PAYMENT_RATE_THRESHOLD` | Failed-payment rate (0–1) that raises a review | `0.25` | No | `0.3` |
+| `RISK_REVIEW_SCHEDULE_ENABLED` | Set to `false` to disable the hourly evaluation | `true` | No | `false` |
 
 > The `SUPPORTED_CURRENCIES` variable is read by
 > `src/modules/payments/currency-config.service.ts`; currencies not in

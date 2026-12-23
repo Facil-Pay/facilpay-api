@@ -7,11 +7,14 @@ import { PaymentLinkEvent } from './entities/payment-link-event.entity';
 import { PaymentLinksService } from './payment-links.service';
 import { PaymentLinksController } from './payment-links.controller';
 import { CouponsModule } from '../coupons/coupons.module';
+import { MerchantsModule } from '../merchants/merchants.module';
+import { UsersModule } from '../users/users.module';
 
 @Module({
   imports: [
     ConfigModule,
     CouponsModule,
+    IdempotencyModule,
     LoggerModule,
     MerchantsModule,
     TypeOrmModule.forFeature([PaymentLink, PaymentLinkEvent]),

@@ -1,4 +1,5 @@
 import { PayloadSerializer, WebhookPayload, registerSerializer } from './registry';
+import { buildThinPayload, ThinPayload } from './thin';
 
 class V2Serializer implements PayloadSerializer {
   serialize(event: string, data: any, eventId?: string): WebhookPayload {
@@ -12,6 +13,10 @@ class V2Serializer implements PayloadSerializer {
         apiVersion: '2026-10-01',
       },
     };
+  }
+
+  serializeThin(event: string, data: any, eventId?: string): ThinPayload {
+    return buildThinPayload(event, data, eventId);
   }
 }
 

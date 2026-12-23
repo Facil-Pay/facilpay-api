@@ -102,7 +102,10 @@ export class InvoiceService {
     // Get merchant branding if not provided
     let merchantBranding = branding;
     if (!merchantBranding && payment.merchantId) {
-      merchantBranding = await this.merchantsService.getBrandingWithDefaults(payment.merchantId);
+      merchantBranding = await this.merchantsService.getBrandingWithDefaults(
+        payment.merchantId,
+        payment.storefrontId,
+      );
     }
 
     const customer = payment.customerId ? await this.paymentRepository.manager.getRepository(Customer).findOne({ where: { id: payment.customerId }, withDeleted: true }) : null;

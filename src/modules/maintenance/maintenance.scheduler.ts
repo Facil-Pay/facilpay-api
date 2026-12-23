@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { MaintenanceService } from './maintenance.service';
 import { AppLogger } from '../logger/logger.service';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 @Injectable()
 export class MaintenanceScheduler {
@@ -13,7 +14,7 @@ export class MaintenanceScheduler {
   /**
    * Run data retention job daily at 2:00 AM UTC
    */
-  @Cron('0 2 * * *', {
+  @SingletonCron('0 2 * * *', {
     name: 'dataRetention',
     timeZone: 'UTC',
   })
