@@ -22,7 +22,7 @@ export class CorsConfigService {
       allowedOrigins,
       credentials,
       allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Correlation-Id', 'X-API-Key', 'X-FacilPay-Timestamp', 'X-FacilPay-Signature'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Correlation-Id', 'X-API-Key', 'X-FacilPay-Timestamp', 'X-FacilPay-Signature', 'Idempotency-Key'],
     };
 
     return plainToInstance(CorsConfig, configData);
@@ -73,7 +73,7 @@ export class CorsConfigService {
       credentials,
       methods: this.getAllowedMethods(),
       allowedHeaders: this.getAllowedHeaders(),
-      exposedHeaders: ['X-Correlation-Id'],
+      exposedHeaders: ['X-Correlation-Id', 'Idempotent-Replayed'],
     };
   }
 }

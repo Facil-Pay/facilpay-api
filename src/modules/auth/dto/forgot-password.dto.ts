@@ -1,6 +1,6 @@
-import { IsEmail, IsNotEmpty } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import { Transform } from 'class-transformer';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class ForgotPasswordDto {
   @Transform(({ value }) =>
@@ -13,4 +13,13 @@ export class ForgotPasswordDto {
     example: 'user@example.com',
   })
   email: string;
+
+  @IsOptional()
+  @IsString()
+  @ApiPropertyOptional({
+    description:
+      'reCAPTCHA token from the client. Required when CAPTCHA verification is enabled.',
+    example: '03AGdBq27X...',
+  })
+  captchaToken?: string;
 }

@@ -97,7 +97,7 @@ describe('GET /v1/webhooks/:id/deliveries', () => {
       status: 'failed',
     });
     expect(query.andWhere).toHaveBeenCalledWith(
-      "delivery.payload->>'event' = :eventType",
+      "COALESCE(delivery.payload->>'event', delivery.payload->>'type') = :eventType",
       {
         eventType: 'payment.completed',
       },

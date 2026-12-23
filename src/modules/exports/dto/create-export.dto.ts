@@ -7,7 +7,7 @@ import {
   IsOptional,
   IsString,
 } from 'class-validator';
-import { ExportFilters, ExportFormat, ExportType } from '../exports.service';
+import type { ExportFilters, ExportFormat, ExportType } from '../exports.service';
 
 export class CreateExportDto {
   @ApiProperty({
@@ -17,6 +17,7 @@ export class CreateExportDto {
       'invoices',
       'refunds',
       'ledger',
+      'payout_reconciliation',
       'quickbooks_iif',
       'quickbooks_csv',
       'xero_csv',
@@ -30,6 +31,7 @@ export class CreateExportDto {
     'invoices',
     'refunds',
     'ledger',
+    'payout_reconciliation',
     'quickbooks_iif',
     'quickbooks_csv',
     'xero_csv',

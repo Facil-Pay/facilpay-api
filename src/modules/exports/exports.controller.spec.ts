@@ -42,7 +42,7 @@ describe('ExportsController', () => {
 
   describe('create', () => {
     it('should create an export job and return job details', async () => {
-      const mockRequest = {
+      const mockRequest: any = {
         user: { id: 'user-123' },
       };
 
@@ -52,7 +52,7 @@ describe('ExportsController', () => {
         filters: {},
         from: new Date('2026-01-01'),
         to: new Date('2026-01-31'),
-      } as CreateExportDto;
+      } as unknown as CreateExportDto;
 
       const mockJob = {
         id: 'export-job-123',
@@ -88,7 +88,7 @@ describe('ExportsController', () => {
     });
 
     it('should throw UnauthorizedException when user is not authenticated', async () => {
-      const mockRequest = {};
+      const mockRequest: any = {};
       const dto: CreateExportDto = {
         resource: 'payments',
         format: 'csv',
@@ -102,7 +102,7 @@ describe('ExportsController', () => {
 
   describe('status', () => {
     it('should return pending export job status', async () => {
-      const mockRequest = {
+      const mockRequest: any = {
         user: { id: 'user-123' },
       };
 
@@ -137,7 +137,7 @@ describe('ExportsController', () => {
     });
 
     it('should return completed export job with download URL', async () => {
-      const mockRequest = {
+      const mockRequest: any = {
         user: { id: 'user-123' },
       };
 
@@ -168,7 +168,7 @@ describe('ExportsController', () => {
     });
 
     it('should return failed export job with error message', async () => {
-      const mockRequest = {
+      const mockRequest: any = {
         user: { id: 'user-123' },
       };
 
@@ -193,7 +193,7 @@ describe('ExportsController', () => {
     });
 
     it('should throw UnauthorizedException when user is not authenticated', async () => {
-      const mockRequest = {};
+      const mockRequest: any = {};
 
       await expect(controller.status(mockRequest, 'export-job-123')).rejects.toThrow(
         UnauthorizedException,
@@ -203,7 +203,7 @@ describe('ExportsController', () => {
 
   describe('download', () => {
     it('should stream the export file to the response', async () => {
-      const mockRequest = {
+      const mockRequest: any = {
         user: { id: 'user-123' },
       };
 
@@ -249,7 +249,7 @@ describe('ExportsController', () => {
     });
 
     it('should throw UnauthorizedException when user is not authenticated', async () => {
-      const mockRequest = {};
+      const mockRequest: any = {};
       const mockResponse = {} as Response;
 
       await expect(

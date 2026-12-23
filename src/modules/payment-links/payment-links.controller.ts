@@ -12,6 +12,7 @@ import {
   UseGuards,
   Request,
   Headers,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -25,8 +26,13 @@ import {
   ApiParam,
   ApiResponse,
   ApiQuery,
+  ApiHeader,
 } from '@nestjs/swagger';
 import { PaymentLinksService } from './payment-links.service';
+import {
+  IdempotencyInterceptor,
+  IDEMPOTENT_REPLAYED_SWAGGER_HEADER,
+} from '../payments/idempotency.interceptor';
 import {
   CreatePaymentLinkDto,
   DuplicatePaymentLinkDto,
@@ -113,6 +119,13 @@ export class PaymentLinksController {
 
   @Public()
   @Post(':tokenOrSlug/redeem')
+  @UseInterceptors(IdempotencyInterceptor)
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    description:
+      'Optional unique key so a retried redemption returns the stored result instead of redeeming again. Keys are valid for 24 hours; reusing one with a different body returns 422.',
+    required: false,
+  })
   @ApiOperation({
     summary: 'Redeem a payment link',
     description: 'Validates the link and, for flexible-amount links, requires a payer-supplied amount. Links at their completion limit are deactivated. The response includes `payerLocale`, resolved from the Accept-Language header, to pass on when creating the payment so payer emails are localised. UTM/referral query parameters are recorded against the completion for source attribution.',
@@ -122,7 +135,10 @@ export class PaymentLinksController {
   @ApiQuery({ name: 'utm_medium', required: false, description: 'Traffic medium (trimmed, max 255 chars)' })
   @ApiQuery({ name: 'utm_campaign', required: false, description: 'Traffic campaign (trimmed, max 255 chars)' })
   @ApiQuery({ name: 'ref', required: false, description: 'Referral identifier (trimmed, max 255 chars)' })
-  @ApiOkResponse({ description: 'Payment link ready for checkout.' })
+  @ApiOkResponse({
+    description: 'Payment link ready for checkout.',
+    headers: IDEMPOTENT_REPLAYED_SWAGGER_HEADER,
+  })
   @ApiResponse({ status: 400, description: 'payerAmount missing, below minAmount, or missing required payer fields.' })
   @ApiNotFoundResponse({ description: 'Link not found.' })
   @ApiResponse({ status: 410, description: 'Link expired or deactivated.' })

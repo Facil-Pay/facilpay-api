@@ -260,6 +260,7 @@ Replace every placeholder before going live:
 - `EXPORT_SIGNING_SECRET`
 - `WEBHOOK_HEADERS_ENCRYPTION_KEY` (if using custom webhook headers)
 - `API_KEY_SIGNING_ENCRYPTION_KEY` (if using signed API keys)
+- `REPORT_DESTINATION_ENCRYPTION_KEY` (if using SFTP or S3 report destinations)
 
 Store secrets in a secret manager. Keep the same values on every replica.
 

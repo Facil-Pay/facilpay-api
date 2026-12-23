@@ -2,7 +2,15 @@
 
 ## Overview
 
-The payment creation endpoint supports idempotency keys to prevent duplicate payments when requests are retried.
+The following endpoints accept an optional `Idempotency-Key` header so retried requests never create duplicates:
+
+| Endpoint | Protects against |
+| --- | --- |
+| `POST /v1/payments` | Creating the same payment twice |
+| `POST /v1/payments/:id/refund` | Issuing the same refund twice |
+| `POST /v1/payment-links/:tokenOrSlug/redeem` | Redeeming a payment link twice (counts toward `maxCompletions`) |
+
+Keys share one store across these endpoints, so use a fresh key for every distinct operation.
 
 ## Usage
 
@@ -40,6 +48,38 @@ If the header is missing or malformed, `POST /payments` returns a `400 Bad Reque
 - **Mismatched request** (same key + different body): Returns 422 Unprocessable Entity
 - **Expired key**: Keys expire after 24 hours (configurable via `IDEMPOTENCY_TTL_HOURS`)
 
+## Detecting replayed responses
+
+When a response is served from a stored result instead of executing the request again, it carries:
+
+```http
+Idempotent-Replayed: true
+```
+
+- The header is **absent** on the first execution of a key, on requests without an `Idempotency-Key`, and on error responses (for example `422` for a key reused with a different body, or `409` while the original request is still in progress).
+- The status code and body of a replay match the original response.
+- Browsers can read it: the API's CORS configuration lists `Idempotent-Replayed` in `Access-Control-Expose-Headers`, and `Idempotency-Key` in `Access-Control-Allow-Headers`.
+
+```bash
+curl -i -X POST http://localhost:3000/v1/payments/$PAYMENT_ID/refund \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: refund-7f3c2a90" \
+  -d '{"amount":25,"reasonCode":"REQUESTED_BY_CUSTOMER"}'
+# First call:  HTTP/1.1 201 Created            (no Idempotent-Replayed header)
+# Retry:       HTTP/1.1 201 Created
+#              Idempotent-Replayed: true
+```
+
+```js
+const res = await fetch(url, { method: 'POST', headers: { 'Idempotency-Key': key, ... }, body });
+if (res.headers.get('Idempotent-Replayed') === 'true') {
+  // The operation already happened earlier; this is the stored result.
+}
+```
+
+No database schema change is involved: replay detection reuses the existing `idempotency_keys` table.
+
 ## Bulk payments endpoint
 
 The bulk creation endpoint `POST /payments/bulk` does not currently support idempotency keys. An `Idempotency-Key` header is not required for this route, and it is not used to deduplicate or retry the batch. If a bulk request is retried manually, it is treated as a fresh request.
@@ -55,6 +95,10 @@ curl -X POST http://localhost:3000/payments/bulk \
 ```
 
 The request above is processed as a new bulk creation attempt. Duplicate items inside the same batch are not automatically deduplicated; each item is handled as part of the same atomic transaction, and the entire batch is rolled back if any item fails validation or processing.
+
+## Batch requests
+
+In `POST /v1/batch`, set `idempotencyKey` on each sub-request. It works like the `Idempotency-Key` header on a direct call, and must be unique within the batch. See [BATCH_REQUESTS.md](./BATCH_REQUESTS.md).
 
 ## Configuration
 

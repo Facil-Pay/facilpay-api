@@ -1,7 +1,14 @@
+import type { ThinPayload } from './thin';
+
 export type WebhookPayload = Record<string, any>;
 
 export interface PayloadSerializer {
   serialize(event: string, data: any, eventId?: string): WebhookPayload;
+  /**
+   * Thin body for endpoints with `payloadStyle: 'thin'`. Each version supplies
+   * its own, so a future version can change the thin shape too.
+   */
+  serializeThin(event: string, data: any, eventId?: string): ThinPayload;
 }
 
 export const CURRENT_API_VERSION = '2026-09-01';

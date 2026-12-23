@@ -19,7 +19,9 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { AuthModule } from '../auth/auth.module';
 import { PayoutDestinationsController } from './payout-destinations.controller';
 import { Refund } from '../payments/refund.entity';
-import { CronLockModule } from '../cron-lock/cron-lock.module';
+import { InstantSettlementFeeConfig } from './entities/instant-settlement-fee-config.entity';
+import { InstantSettlementUsage } from './entities/instant-settlement-usage.entity';
+import { LedgerModule } from '../ledger/ledger.module';
 
 @Module({
   imports: [
@@ -27,7 +29,7 @@ import { CronLockModule } from '../cron-lock/cron-lock.module';
     AuthModule,
     StellarModule,
     AuditLogsModule,
-    CronLockModule,
+    LedgerModule,
     ScheduleModule.forRoot(),
     TypeOrmModule.forFeature([
       Settlement,
@@ -36,6 +38,8 @@ import { CronLockModule } from '../cron-lock/cron-lock.module';
       Payment,
       PayoutDestination,
       Refund,
+      InstantSettlementFeeConfig,
+      InstantSettlementUsage,
     ]),
     UsersModule,
     WebhooksModule,

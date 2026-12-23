@@ -1,5 +1,6 @@
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module';
+import { CronModule } from './modules/cron/cron.module';
 import { HttpMetricsMiddleware } from './modules/metrics/http-metrics.middleware';
 import { RequestLogsModule } from './modules/request-logs/request-logs.module';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -32,8 +33,7 @@ import { SessionsModule } from './modules/sessions/sessions.module';
 import { CheckoutSessionsModule } from './modules/checkout-sessions/checkout-sessions.module';
 import { SecurityHeadersMiddleware } from './common/middleware/security-headers.middleware';
 import { ETagInterceptor } from './common/interceptors/etag.interceptor';
-import { HttpCacheInterceptor } from './common/interceptors/http-cache.interceptor';
-import { CacheModule } from './modules/cache/cache.module';
+import { SparseFieldsInterceptor } from './common/interceptors/sparse-fields.interceptor';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { EventsModule } from './modules/events/events.module';
 import { ReportsModule } from './modules/reports/reports.module';
@@ -47,6 +47,7 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { UnmatchedTransactionsModule } from './modules/unmatched-transactions/unmatched-transactions.module';
 import { AnchorsModule } from './modules/anchors/anchors.module';
 import { ExportsModule } from './modules/exports/exports.module';
+import { RiskReviewsModule } from './modules/admin/risk-reviews/risk-reviews.module';
 
 import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
 import { CronLockModule } from './modules/cron-lock/cron-lock.module';
@@ -70,6 +71,7 @@ import { CronLockModule } from './modules/cron-lock/cron-lock.module';
     CacheModule,
     CorsModule,
     MetricsModule,
+    CronModule,
     MaintenanceModule,
     CronLockModule,
     DatabaseModule,
@@ -100,6 +102,7 @@ import { CronLockModule } from './modules/cron-lock/cron-lock.module';
     UnmatchedTransactionsModule,
     AnchorsModule,
     ExportsModule,
+    RiskReviewsModule,
   ],
   controllers: [AppController],
   providers: [
@@ -111,6 +114,11 @@ import { CronLockModule } from './modules/cron-lock/cron-lock.module';
     {
       provide: APP_INTERCEPTOR,
       useClass: ETagInterceptor,
+    },
+    // After ETagInterceptor, so ETags are computed from the trimmed body.
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: SparseFieldsInterceptor,
     },
   ],
 })

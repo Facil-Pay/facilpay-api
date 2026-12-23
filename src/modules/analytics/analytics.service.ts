@@ -1,9 +1,9 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { MerchantSettings } from '../merchants/entities/merchant-settings.entity';
 import { PaymentStatus } from '../payments/payment.entity';
-import { ReplicaService } from '../database/replica.service';
+import { StorefrontsService } from '../merchants/storefronts.service';
 import {
   AnalyticsGroupBy,
   AnalyticsInterval,
@@ -104,6 +104,19 @@ export interface SourceBreakdownResult {
   sources: SourceBreakdownRow[];
 }
 
+export interface CancellationReasonRow {
+  reason: string;
+  count: number;
+  percentage: number;
+}
+
+export interface CancellationReasonsResult {
+  from: string;
+  to: string;
+  total: number;
+  reasons: CancellationReasonRow[];
+}
+
 interface Aggregate {
   gross: number;
   fees: number;
@@ -121,6 +134,8 @@ export class AnalyticsService {
     private readonly replicaService: ReplicaService,
     @InjectRepository(MerchantSettings)
     private readonly settingsRepo: Repository<MerchantSettings>,
+    @Optional()
+    private readonly storefrontsService?: StorefrontsService,
   ) {}
 
   /**
@@ -154,6 +169,13 @@ export class AnalyticsService {
 
     const timezone = dto.timezone ?? (await this.getMerchantTimezone(merchantId));
     const currency = dto.currency ?? null;
+    const storefrontsService = this.storefrontsService;
+    if (dto.storefrontId && !storefrontsService) {
+      throw new BadRequestException('Storefront filtering is unavailable');
+    }
+    const storefrontId = dto.storefrontId && storefrontsService
+      ? await storefrontsService.resolveStorefrontId(merchantId, dto.storefrontId)
+      : null;
     const groupBy = dto.groupBy ?? null;
 
     const cacheKey = JSON.stringify([
@@ -164,13 +186,23 @@ export class AnalyticsService {
       timezone,
       currency,
       groupBy,
+      storefrontId,
     ]);
     const cached = this.cache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.value;
     }
 
-    const result = await this.query(merchantId, from, to, interval, timezone, currency, groupBy);
+    const result = await this.query(
+      merchantId,
+      from,
+      to,
+      interval,
+      timezone,
+      currency,
+      groupBy,
+      storefrontId,
+    );
     this.remember(cacheKey, result);
     return result;
   }
@@ -193,6 +225,12 @@ export class AnalyticsService {
 
     const timezone = dto.timezone ?? (await this.getMerchantTimezone(merchantId));
     const currency = dto.currency ?? null;
+    if (dto.storefrontId && !this.storefrontsService) {
+      throw new BadRequestException('Storefront filtering is unavailable');
+    }
+    const storefrontId = dto.storefrontId && this.storefrontsService
+      ? await this.storefrontsService.resolveStorefrontId(merchantId, dto.storefrontId)
+      : null;
     const keyFormat = `'YYYY-MM-DD"T"HH24:MI:SS'`;
     const localBucket = (column: string) =>
       `date_trunc($2, ${column} AT TIME ZONE 'UTC' AT TIME ZONE $3)`;
@@ -210,6 +248,16 @@ export class AnalyticsService {
     const baseParams: unknown[] = [merchantId, interval, timezone, from, to];
     const paymentParams = currency ? [...baseParams, SUCCESS_STATUSES, currency] : [...baseParams, SUCCESS_STATUSES];
     const eventParams = currency ? [...baseParams, currency] : baseParams;
+    const paymentStorefrontFilter = storefrontId
+      ? `AND p."storefrontId" = $${paymentParams.length + 1}`
+      : '';
+    const eventStorefrontFilter = storefrontId
+      ? `AND p."storefrontId" = $${eventParams.length + 1}`
+      : '';
+    if (storefrontId) {
+      paymentParams.push(storefrontId);
+      eventParams.push(storefrontId);
+    }
     const paymentCurrencyFilter = currency ? 'AND p."currency" = $7' : '';
     const eventCurrencyFilter = currency ? 'AND p."currency" = $6' : '';
     const [paymentRows, refundRows, disputeRows] = await Promise.all([
@@ -222,6 +270,7 @@ export class AnalyticsService {
             AND p."createdAt" >= ($4::timestamptz AT TIME ZONE 'UTC')
             AND p."createdAt" < ($5::timestamptz AT TIME ZONE 'UTC')
             ${paymentCurrencyFilter}
+            ${paymentStorefrontFilter}
           GROUP BY 1`,
         paymentParams,
       ),
@@ -235,6 +284,7 @@ export class AnalyticsService {
             AND r."createdAt" >= ($4::timestamptz AT TIME ZONE 'UTC')
             AND r."createdAt" < ($5::timestamptz AT TIME ZONE 'UTC')
             ${eventCurrencyFilter}
+            ${eventStorefrontFilter}
           GROUP BY 1`,
         eventParams,
       ),
@@ -248,6 +298,7 @@ export class AnalyticsService {
             AND d."createdAt" >= ($4::timestamptz AT TIME ZONE 'UTC')
             AND d."createdAt" < ($5::timestamptz AT TIME ZONE 'UTC')
             ${eventCurrencyFilter}
+            ${eventStorefrontFilter}
           GROUP BY 1`,
         eventParams,
       ),
@@ -313,10 +364,29 @@ export class AnalyticsService {
       throw new BadRequestException('`from` must be before `to`');
     }
     const currency = dto.currency ?? null;
+    if (dto.storefrontId && !this.storefrontsService) {
+      throw new BadRequestException('Storefront filtering is unavailable');
+    }
+    const storefrontId = dto.storefrontId && this.storefrontsService
+      ? await this.storefrontsService.resolveStorefrontId(merchantId, dto.storefrontId)
+      : null;
 
     const eventParams: unknown[] = [merchantId, from, to];
     if (currency) eventParams.push(currency);
     const eventCurrencyFilter = currency ? 'AND p."currency" = $4' : '';
+    const eventStorefrontFilter = storefrontId
+      ? `AND pl."storefrontId" = $${eventParams.length + 1}`
+      : '';
+    if (storefrontId) eventParams.push(storefrontId);
+
+    const revenueParams: unknown[] = [merchantId, from, to];
+    if (currency) revenueParams.push(currency);
+    revenueParams.push(SUCCESS_STATUSES);
+    const successStatusesParameter = revenueParams.length;
+    const revenueStorefrontFilter = storefrontId
+      ? `AND pl."storefrontId" = $${revenueParams.length + 1}`
+      : '';
+    if (storefrontId) revenueParams.push(storefrontId);
 
     const [eventRows, revenueRows]: Array<Array<Record<string, string>>> = await Promise.all([
       this.replicaQuery(
@@ -330,6 +400,7 @@ export class AnalyticsService {
             AND e."createdAt" >= ($2::timestamptz AT TIME ZONE 'UTC')
             AND e."createdAt" < ($3::timestamptz AT TIME ZONE 'UTC')
             ${eventCurrencyFilter}
+            ${eventStorefrontFilter}
           GROUP BY 1`,
         eventParams,
       ),
@@ -341,14 +412,13 @@ export class AnalyticsService {
            JOIN "payments" p ON p."id" = e."paymentId"
           WHERE pl."merchantId" = $1
             AND e."eventType" = 'completion'
-            AND p."status" = ANY($${currency ? 5 : 4})
+            AND p."status" = ANY($${successStatusesParameter})
             AND e."createdAt" >= ($2::timestamptz AT TIME ZONE 'UTC')
             AND e."createdAt" < ($3::timestamptz AT TIME ZONE 'UTC')
             ${eventCurrencyFilter}
+            ${revenueStorefrontFilter}
           GROUP BY 1`,
-        currency
-          ? [...eventParams, SUCCESS_STATUSES]
-          : [...eventParams, SUCCESS_STATUSES],
+        revenueParams,
       ),
     ]);
 
@@ -387,6 +457,47 @@ export class AnalyticsService {
     };
   }
 
+  async getCancellationReasons(
+    merchantId: string,
+    dto: GetPaymentAnalyticsDto,
+  ): Promise<CancellationReasonsResult> {
+    const to = dto.to ? new Date(dto.to) : new Date();
+    const from = dto.from ? new Date(dto.from) : new Date(to.getTime() - DEFAULT_RANGE_MS);
+    if (from >= to) {
+      throw new BadRequestException('`from` must be before `to`');
+    }
+
+    const rows: Array<Record<string, string>> = await this.dataSource.query(
+      `SELECT COALESCE(NULLIF(rp."cancellationReason", ''), 'unspecified') AS reason,
+              COUNT(*)::int AS count
+         FROM "recurring_payments" rp
+        WHERE rp."merchantId" = $1
+          AND rp."status" = 'cancelled'
+          AND rp."cancelledAt" >= ($2::timestamptz AT TIME ZONE 'UTC')
+          AND rp."cancelledAt" < ($3::timestamptz AT TIME ZONE 'UTC')
+        GROUP BY 1
+        ORDER BY count DESC, reason ASC`,
+      [merchantId, from, to],
+    );
+
+    const counts = rows.map((row) => ({
+      reason: row.reason || 'unspecified',
+      count: Number(row.count),
+    }));
+    const total = counts.reduce((sum, row) => sum + row.count, 0);
+
+    return {
+      from: from.toISOString(),
+      to: to.toISOString(),
+      total,
+      reasons: counts.map((row) => ({
+        reason: row.reason,
+        count: row.count,
+        percentage: total > 0 ? Number(((row.count / total) * 100).toFixed(2)) : 0,
+      })),
+    };
+  }
+
   private async query(
     merchantId: string,
     from: Date,
@@ -395,6 +506,7 @@ export class AnalyticsService {
     timezone: string,
     currency: string | null,
     groupBy: AnalyticsGroupBy | null,
+    storefrontId: string | null,
   ): Promise<PaymentAnalyticsResult> {
     const groupExpr = GROUP_EXPRESSIONS[groupBy ?? 'none'];
     // "createdAt" columns are UTC timestamps without zone. Converting to the
@@ -420,6 +532,10 @@ export class AnalyticsService {
 
     const paymentParams = [...baseParams, SUCCESS_STATUSES, UNSETTLED_STATUSES];
     if (currency) paymentParams.push(currency);
+    const paymentStorefrontFilter = storefrontId
+      ? `AND p."storefrontId" = $${paymentParams.length + 1}`
+      : '';
+    if (storefrontId) paymentParams.push(storefrontId);
 
     const paymentRows: Array<Record<string, string>> = await this.replicaQuery(
       `SELECT to_char(${localBucket('p."createdAt"')}, ${keyFormat}) AS key,
@@ -433,12 +549,18 @@ export class AnalyticsService {
           AND p."createdAt" >= ($4::timestamptz AT TIME ZONE 'UTC')
           AND p."createdAt" < ($5::timestamptz AT TIME ZONE 'UTC')
           ${currency ? `AND p."currency" = $8` : ''}
+          ${paymentStorefrontFilter}
         GROUP BY 1, 2`,
       paymentParams,
     );
 
     // Refunds are bucketed by when they happened, not when the payment was made.
-    const refundRows: Array<Record<string, string>> = await this.replicaQuery(
+    const refundParams: unknown[] = currency ? [...baseParams, currency] : [...baseParams];
+    const refundStorefrontFilter = storefrontId
+      ? `AND p."storefrontId" = $${refundParams.length + 1}`
+      : '';
+    if (storefrontId) refundParams.push(storefrontId);
+    const refundRows: Array<Record<string, string>> = await this.dataSource.query(
       `SELECT to_char(${localBucket('r."createdAt"')}, ${keyFormat}) AS key,
               ${groupExpr} AS grp,
               COALESCE(SUM(r."amount"), 0)::text AS refunds
@@ -448,8 +570,9 @@ export class AnalyticsService {
           AND r."createdAt" >= ($4::timestamptz AT TIME ZONE 'UTC')
           AND r."createdAt" < ($5::timestamptz AT TIME ZONE 'UTC')
           ${currency ? `AND p."currency" = $6` : ''}
+          ${refundStorefrontFilter}
         GROUP BY 1, 2`,
-      currency ? [...baseParams, currency] : baseParams,
+      refundParams,
     );
 
     const aggregates = new Map<string | null, Map<string, Aggregate>>();

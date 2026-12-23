@@ -24,6 +24,19 @@ import { ApiBearerAuth, ApiTags, ApiOperation, ApiConflictResponse, ApiForbidden
 import { InvoicesService } from './invoices.service';
 import { CreateInvoiceDto, UpdateInvoiceDto } from './dto/invoice.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { entityFields, SparseFields } from '../../common/decorators/sparse-fields.decorator';
+import { InvoiceLineItem } from './invoice-line-item.entity';
+import { Invoice } from './invoice.entity';
+
+const INVOICE_FIELDS = [
+  ...entityFields(Invoice),
+  'customFields.label',
+  'customFields.value',
+  'earlyPaymentDiscount.*',
+  'lateFee.*',
+  'lineItems',
+  ...entityFields(InvoiceLineItem, 'lineItems.'),
+];
 
 @ApiTags('invoices')
 @ApiHeader({ name: 'X-Merchant-Id', required: false, description: 'Merchant owner UUID for an authorized team member' })
@@ -39,11 +52,13 @@ export class InvoicesController {
   }
 
   @Get()
+  @SparseFields(...INVOICE_FIELDS)
   findAll(@Req() req: any) {
     return this.invoicesService.findAll(req.invoiceMerchantId);
   }
 
   @Get(':id')
+  @SparseFields(...INVOICE_FIELDS)
   findOne(@Param('id') id: string, @Req() req: any) {
     return this.invoicesService.findOne(req.invoiceMerchantId, id);
   }

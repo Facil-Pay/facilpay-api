@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsDateString, IsEnum, IsOptional, IsString, IsTimeZone } from 'class-validator';
+import { IsDateString, IsEnum, IsOptional, IsString, IsTimeZone, IsUUID } from 'class-validator';
 
 export enum AnalyticsInterval {
   HOUR = 'hour',
@@ -70,4 +70,12 @@ export class GetPaymentAnalyticsDto {
   @IsOptional()
   @IsTimeZone()
   timezone?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter results to a storefront owned by the authenticated merchant.',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  @IsOptional()
+  @IsUUID('4')
+  storefrontId?: string;
 }

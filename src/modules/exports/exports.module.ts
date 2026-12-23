@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { ExportsController } from './exports.controller';
+import { PayoutReconciliationService } from '../payouts/payout-reconciliation.service';
+import { PayoutsModule } from '../payouts/payouts.module';
 import { DatabaseExportsSource, ExportsService } from './exports.service';
 import { ReplicaService } from '../database/replica.service';
 import { DatabaseModule } from '../database/database.module';
@@ -21,21 +23,19 @@ import { DatabaseModule } from '../database/database.module';
  * replica via ReplicaService to relieve the primary.
  */
 @Module({
-  imports: [DatabaseModule],
+  imports: [PayoutsModule],
   controllers: [ExportsController],
   providers: [
     {
       provide: ExportsService,
-      inject: [DataSource, ConfigService, ReplicaService],
+      inject: [DataSource, ConfigService, PayoutReconciliationService],
       useFactory: (
         dataSource: DataSource,
         configService: ConfigService,
-        replicaService: ReplicaService,
-      ) => {
-        // Use a replica-aware source when a replica is configured.
-        const source = new DatabaseExportsSource(dataSource, replicaService);
-        return new ExportsService({
-          source,
+        payoutReconciliation: PayoutReconciliationService,
+      ) =>
+        new ExportsService({
+          source: new DatabaseExportsSource(dataSource, payoutReconciliation),
           connection: {
             host: configService.get('REDIS_HOST', 'localhost'),
             port: Number(configService.get('REDIS_PORT', '6379')),

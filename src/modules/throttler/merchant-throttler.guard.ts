@@ -12,6 +12,7 @@ import type {
 } from '@nestjs/throttler';
 import { UsersService } from '../users/users.service';
 import { AppLogger } from '../logger/logger.service';
+import { BATCH_THROTTLE_KEY, countBatchRequests } from '../../common/batch/batch-context';
 
 interface RateLimitOverride {
   limit: number;
@@ -38,16 +39,30 @@ export class MerchantThrottlerGuard extends ThrottlerGuard {
     if (requestProps.throttler.name === 'default') {
       const { req } = this.getRequestResponse(requestProps.context);
       const override = await this.resolveRateLimitOverride(req);
-      if (override) {
-        return super.handleRequest({
-          ...requestProps,
-          limit: override.limit,
-          ttl: override.ttl,
-        });
-      }
+      const props = override
+        ? { ...requestProps, limit: override.limit, ttl: override.ttl }
+        : requestProps;
+      await this.chargeBatch(props, req);
+      return super.handleRequest(props);
     }
 
     return super.handleRequest(requestProps);
+  }
+
+  /** A batch of N counts as N requests; super.handleRequest charges the last one. */
+  private async chargeBatch(props: ThrottlerRequest, req: any): Promise<void> {
+    if (!this.reflector.get<boolean>(BATCH_THROTTLE_KEY, props.context.getHandler())) return;
+    const extra = countBatchRequests(req.body) - 1;
+    if (extra <= 0) return;
+    const { context, throttler, ttl, limit, blockDuration } = props;
+    const key = props.generateKey(
+      context,
+      await props.getTracker(req, context),
+      throttler.name!,
+    );
+    for (let i = 0; i < extra; i++) {
+      await this.storageService.increment(key, ttl, limit, blockDuration, throttler.name!);
+    }
   }
 
   private async resolveRateLimitOverride(

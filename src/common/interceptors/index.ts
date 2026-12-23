@@ -1,2 +1,2 @@
 export * from './etag.interceptor';
-export * from './http-cache.interceptor';
+export * from './sparse-fields.interceptor';

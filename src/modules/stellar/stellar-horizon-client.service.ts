@@ -25,6 +25,20 @@ export interface PathQuoteResult {
   cached: boolean;
 }
 
+export interface FederationResolution {
+  address: string;
+  accountId: string;
+  memoType?: string;
+  memo?: string;
+}
+
+export interface AccountTrustlineStatus {
+  accountId: string;
+  exists: boolean;
+  hasTrustline: boolean;
+  asset: string;
+}
+
 interface HorizonPathRecord {
   source_amount: string;
   destination_amount: string;
@@ -155,6 +169,91 @@ export class StellarHorizonClientService {
     }
     this.pathQuoteCache.set(cacheKey, { expiresAt: now + PATH_QUOTE_TTL_MS, result });
     return { ...result, path: [...result.path], cached: false };
+  }
+
+  async resolveFederationAddress(address: string): Promise<FederationResolution> {
+    if (typeof address !== 'string' || !address.includes('*')) {
+      throw new BadRequestException('Federation address must use name*domain format');
+    }
+    const trimmed = address.trim();
+    const separator = trimmed.indexOf('*');
+    const name = trimmed.slice(0, separator);
+    const domain = trimmed.slice(separator + 1);
+    if (!name || !domain || domain.includes('*')) {
+      throw new BadRequestException('Federation address must use name*domain format');
+    }
+
+    const federationServer = this.configService.get<string>('STELLAR_FEDERATION_SERVER');
+    if (!federationServer) {
+      throw new BadRequestException('Federation server is not configured');
+    }
+
+    const url = `${federationServer.replace(/\/$/, '')}/federation?type=name&q=${encodeURIComponent(trimmed)}`;
+    let response: Response;
+    try {
+      response = await fetch(url);
+    } catch (error) {
+      this.logger.warn(`Federation lookup failed for ${trimmed}: ${(error as Error).message}`);
+      throw new BadRequestException('Unable to reach the federation server');
+    }
+
+    if (response.status === 404) {
+      throw new NotFoundException(`Federation address not found: ${trimmed}`);
+    }
+    if (!response.ok) {
+      throw new BadRequestException(`Federation lookup failed with status ${response.status}`);
+    }
+
+    const payload = (await response.json()) as {
+      account_id?: string;
+      memo_type?: string;
+      memo?: string;
+    };
+    if (!payload.account_id || !StellarSdk.StrKey.isValidEd25519PublicKey(payload.account_id)) {
+      throw new BadRequestException('Federation server returned an invalid account id');
+    }
+
+    return {
+      address: trimmed,
+      accountId: payload.account_id,
+      memoType: payload.memo_type,
+      memo: payload.memo,
+    };
+  }
+
+  async getAccountTrustlineStatus(accountId: string, assetInput: string): Promise<AccountTrustlineStatus> {
+    if (!StellarSdk.StrKey.isValidEd25519PublicKey(accountId)) {
+      throw new BadRequestException('Account id must be a valid Stellar public key');
+    }
+    const { asset, normalized } = this.parseAsset(assetInput);
+    const server = this.getHealthyServer();
+
+    let account: StellarSdk.Horizon.AccountResponse;
+    try {
+      account = await server.loadAccount(accountId);
+    } catch (error) {
+      const status = (error as { response?: { status?: number } }).response?.status;
+      if (status === 404) {
+        return { accountId, exists: false, hasTrustline: false, asset: normalized };
+      }
+      this.logger.warn(`Account lookup failed for ${accountId}: ${(error as Error).message}`);
+      throw new BadRequestException('Unable to load Stellar account');
+    }
+
+    if (asset.isNative()) {
+      return { accountId, exists: true, hasTrustline: true, asset: normalized };
+    }
+
+    const hasTrustline = account.balances.some((balance) => {
+      const entry = balance as { asset_type?: string; asset_code?: string; asset_issuer?: string };
+      return (
+        entry.asset_type !== 'native' &&
+        entry.asset_code === asset.getCode() &&
+        entry.asset_issuer === asset.getIssuer()
+      );
+    });
+
+    return { accountId, exists: true, hasTrustline, asset: normalized };
   }
 
   private parseAsset(input: string): {

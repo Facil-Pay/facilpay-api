@@ -4,6 +4,10 @@
 
 Payment links are shareable, merchant-created checkout URLs identified by a unique token. Each link tracks how many times it has been viewed (`views`) and how many times it has led to a completed payment (`completions`). Links can be updated, paginated/sorted, and deactivated (soft-deleted) without losing their history.
 
+Creation and update accept an optional `storefrontId`. When omitted on
+creation, the merchant's default storefront is selected. Hosted payment URLs
+use that storefront's verified custom domain.
+
 ## Endpoints
 
 ### `POST /v1/payment-links`

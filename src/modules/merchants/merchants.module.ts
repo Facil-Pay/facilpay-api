@@ -14,8 +14,11 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { MerchantLimit } from './entities/merchant-limit.entity';
 import { MerchantLimitsService } from './merchant-limits.service';
 import { Payment } from '../payments/payment.entity';
-import { MerchantBranding } from './entities/merchant-branding.entity';
 import { MerchantDomain } from './entities/merchant-domain.entity';
+import { MerchantBranding } from './entities/merchant-branding.entity';
+import { Storefront } from './entities/storefront.entity';
+import { StorefrontsController } from './storefronts.controller';
+import { StorefrontsService } from './storefronts.service';
 
 @Module({
   imports: [
@@ -28,13 +31,14 @@ import { MerchantDomain } from './entities/merchant-domain.entity';
       MerchantLimit,
       Payment,
       MerchantSettings,
-      MerchantBranding,
       MerchantDomain,
+      MerchantBranding,
+      Storefront,
     ]),
     AuditLogsModule,
   ],
-  controllers: [MerchantsController],
-  providers: [MerchantsService, GeoLookupService, MerchantLimitsService],
-  exports: [MerchantsService, GeoLookupService, MerchantLimitsService],
+  controllers: [MerchantsController, StorefrontsController],
+  providers: [MerchantsService, GeoLookupService, MerchantLimitsService, StorefrontsService],
+  exports: [MerchantsService, GeoLookupService, MerchantLimitsService, StorefrontsService],
 })
 export class MerchantsModule {}

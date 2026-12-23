@@ -2,8 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { CronExpression } from '@nestjs/schedule';
 import { MaintenanceService } from './maintenance.service';
 import { AppLogger } from '../logger/logger.service';
-import { CronLockService } from '../cron-lock/cron-lock.service';
-import { SingletonCron } from '../cron-lock/singleton-cron.decorator';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 @Injectable()
 export class MaintenanceScheduler {

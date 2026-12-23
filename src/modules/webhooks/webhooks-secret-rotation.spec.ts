@@ -75,7 +75,7 @@ describe('webhook secret rotation grace period', () => {
       expect(rotated.previousSecretExpiresAt).toEqual(
         new Date(NOW.getTime() + hours(24)),
       );
-      expect(rotated.secret).toMatch(/^whsec_[0-9a-f]{64}$/);
+      expect(rotated.secret).toMatch(/^whsec_[\w-]{43}$/);
       expect(rotated.secret).not.toBe('whsec_old');
     });
 
