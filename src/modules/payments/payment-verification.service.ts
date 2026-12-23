@@ -12,7 +12,7 @@ import { PaymentVerificationLog } from './entities/payment-verification-log.enti
 import {
   PaymentAttempt,
   PaymentAttemptOutcome,
-} from './entities/payment-attempt.entity';
+} from './payment-attempt.entity';
 import { StellarHorizonClientService } from '../stellar/stellar-horizon-client.service';
 import { AppLogger } from '../logger/logger.service';
 import { Logger } from 'pino';

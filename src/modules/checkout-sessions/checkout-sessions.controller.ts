@@ -160,6 +160,8 @@ export class CheckoutSessionsPublicController {
         merchantDisplayName: 'My Store',
         merchantLogo: 'https://storage.example.com/logo.png',
         primaryColor: '#1a1a2e',
+        supportEmail: 'support@example.com',
+        supportUrl: 'https://example.com/support',
         lineItems: [
           {
             id: '123e4567-e89b-12d3-a456-426614174002',
@@ -214,6 +216,8 @@ export class CheckoutSessionsPublicController {
       merchantDisplayName: branding.displayName,
       merchantLogo: branding.logo,
       primaryColor: branding.primaryColor,
+      supportEmail: branding.supportEmail,
+      supportUrl: branding.supportUrl,
       lineItems: session.lineItems,
       crossSellProducts,
       locale,

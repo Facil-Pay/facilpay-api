@@ -12,12 +12,13 @@ import { StellarController } from './stellar.controller';
 import { WebhooksModule } from '../webhooks/webhooks.module';
 import { AuthModule } from '../auth/auth.module';
 import { UnmatchedTransactionsModule } from '../unmatched-transactions/unmatched-transactions.module';
+import { StellarTransactionLookupService } from './stellar-transaction-lookup.service';
 import { Sep41TokenService } from './sep41-token.service';
 
 @Module({
   imports: [ConfigModule, TypeOrmModule.forFeature([Payment, MultiSigTransaction, StellarAsset, Sep41Token]), forwardRef(() => WebhooksModule), AuthModule, UnmatchedTransactionsModule],
   controllers: [StellarController],
-  providers: [StellarService, StellarHorizonStreamService, StellarHorizonClientService, Sep41TokenService],
-  exports: [StellarService, StellarHorizonStreamService, StellarHorizonClientService, Sep41TokenService],
+  providers: [StellarService, StellarHorizonStreamService, StellarHorizonClientService, StellarTransactionLookupService, Sep41TokenService],
+  exports: [StellarService, StellarHorizonStreamService, StellarHorizonClientService, StellarTransactionLookupService, Sep41TokenService],
 })
 export class StellarModule {}

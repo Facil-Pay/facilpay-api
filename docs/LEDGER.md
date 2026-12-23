@@ -9,7 +9,7 @@ for the transaction's merchant and currency.
 - `PENDING` — the payment funding/clearing side of a completion movement.
 - `AVAILABLE` — merchant funds available for settlement.
 - `FEES` — platform fee captured from a completed payment.
-- `PAYOUT` — settlement clearing and refunds before settlement.
+- `PAYOUT` — completed payouts, settlement clearing and refunds before settlement.
 - `RESERVE` — post-settlement refund reserve.
 
 Amounts are stored as fixed-scale decimals and are never rewritten. The
@@ -39,10 +39,10 @@ and `referenceType` filters still apply. Rows are ordered oldest first.
 | --- | --- |
 | `id` | Ledger entry ID |
 | `createdAt` | ISO 8601 timestamp (UTC) |
-| `currency` | Three-letter currency code |
+| `currency` | Currency or asset code, up to 12 characters (e.g. `USD`, `USDC`) |
 | `account` | `AVAILABLE`, `PENDING`, `FEES`, `RESERVE` or `PAYOUT` |
 | `amount` | Signed decimal delta, e.g. `-7.50000000` |
-| `referenceType` | `PAYMENT`, `REFUND`, `SETTLEMENT`, `FEE`, `ADJUSTMENT` or `PAYMENT_SPLIT` |
+| `referenceType` | `PAYMENT`, `REFUND`, `SETTLEMENT`, `FEE`, `ADJUSTMENT`, `PAYMENT_SPLIT` or `PAYOUT` |
 | `referenceId` | ID of the referenced record |
 | `transactionId` | Entries sharing a `transactionId` sum to zero |
 
@@ -60,6 +60,28 @@ export). It produces the same columns, see [Exports](EXPORTS.md).
 Payment completion records the gross payment, merchant net, and fee in one
 balanced transaction. Refunds debit `AVAILABLE` and credit `PAYOUT` (or
 `RESERVE` after settlement). Settlements debit `AVAILABLE` and credit
-`PAYOUT`. The migration backfills historical completed payments, refunds, and
+`PAYOUT`. Completed payouts also debit `AVAILABLE` and credit `PAYOUT`, with
+`referenceType` `PAYOUT`; a later migration backfills payouts completed before
+this was recorded. The migration backfills historical completed payments, refunds, and
 settlements. A daily consistency job reports any transaction whose stored
 amounts do not sum to zero.
+
+## Instant settlements
+
+An instant settlement (`POST /v1/settlements/instant`) moves funds out of
+`AVAILABLE` immediately instead of waiting for the scheduled run. It records
+two balanced transactions:
+
+- **Payout** — debits `AVAILABLE` and credits `PAYOUT` for the payout amount,
+  with `referenceType` `SETTLEMENT` and the settlement ID as `referenceId`.
+- **Fee** — when the merchant's instant payout fee (fixed amount plus basis
+  points) is greater than zero, debits `AVAILABLE` and credits `FEES` for the
+  fee, with `referenceType` `FEE` and the settlement ID as `referenceId`.
+
+The fee is charged on top of the payout, so the total debited from
+`AVAILABLE` is the payout amount plus the fee. The fee is returned in the
+preview (`POST /v1/settlements/instant/preview`) before the merchant confirms,
+and the same fee is applied when the settlement is created. Instant
+settlements count against the merchant's daily instant payout limit and
+reserve the funds in the same way as scheduled settlements, so the two cannot
+double-spend the same balance.

@@ -18,9 +18,12 @@ export enum LedgerReferenceType {
   PAYMENT = 'PAYMENT',
   REFUND = 'REFUND',
   SETTLEMENT = 'SETTLEMENT',
+  INSTANT_SETTLEMENT = 'INSTANT_SETTLEMENT',
+  INSTANT_SETTLEMENT_FEE = 'INSTANT_SETTLEMENT_FEE',
   FEE = 'FEE',
   ADJUSTMENT = 'ADJUSTMENT',
   PAYMENT_SPLIT = 'PAYMENT_SPLIT',
+  PAYOUT = 'PAYOUT',
 }
 
 @Entity('ledger_entries')
@@ -43,7 +46,8 @@ export class LedgerEntry {
   @Column({ type: 'varchar', length: 255 })
   merchantId: string;
 
-  @Column({ type: 'varchar', length: 3 })
+  /** ISO 4217 code or Stellar asset code. */
+  @Column({ type: 'varchar', length: 12 })
   currency: string;
 
   @Column({ type: 'varchar', length: 20 })

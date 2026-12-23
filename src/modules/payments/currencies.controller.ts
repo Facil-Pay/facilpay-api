@@ -1,6 +1,7 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrencyConfigService, CurrencyMetadata } from './currency-config.service';
+import { HttpCache } from '../../common/decorators/http-cache.decorator';
 
 @ApiTags('currencies')
 @Controller('v1/currencies')
@@ -8,6 +9,7 @@ export class CurrenciesController {
     constructor(private readonly currencyConfigService: CurrencyConfigService) {}
 
     @Get()
+    @HttpCache(300, 'currencies')
     @ApiOperation({
         summary: 'List supported currencies',
         description:
@@ -28,6 +30,9 @@ export class CurrenciesController {
     getCurrencies(): { currencies: CurrencyMetadata[] } {
         return {
             currencies: this.currencyConfigService.getSupportedCurrenciesWithMetadata(),
+        };
+    }
+}
         };
     }
 }

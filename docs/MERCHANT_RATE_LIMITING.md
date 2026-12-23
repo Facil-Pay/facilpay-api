@@ -94,6 +94,10 @@ Configured in `src/modules/throttler/throttler.config.module.ts`:
 - **bulk**: 20 requests per minute
 - **webhook**: 1000 requests per minute
 
+### Batch Requests
+
+`POST /v1/batch` costs one request per sub-request against the **default** limit. Each sub-request also counts towards its own route's limits. See [BATCH_REQUESTS.md](./BATCH_REQUESTS.md).
+
 ### Per-Merchant Rate Limits
 
 Merchants can override global limits by setting:

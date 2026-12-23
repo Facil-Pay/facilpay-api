@@ -8,6 +8,7 @@ import { Logger } from 'pino';
 import { StellarHorizonStreamService } from '../stellar/stellar-horizon-stream.service';
 import { StellarHorizonClientService } from '../stellar/stellar-horizon-client.service';
 import { StellarService } from '../stellar/stellar.service';
+import { ReplicaService } from '../database/replica.service';
 import * as os from 'os';
 
 interface HealthCheckResult {
@@ -18,6 +19,11 @@ interface HealthCheckResult {
   services: {
     database: {
       status: 'healthy' | 'unhealthy';
+      message: string;
+    };
+    replica: {
+      status: 'healthy' | 'degraded' | 'disabled';
+      lagSeconds: number | null;
       message: string;
     };
     stellar: {
@@ -64,6 +70,7 @@ export class HealthService {
     private readonly horizonStreamService: StellarHorizonStreamService,
     private readonly horizonClientService: StellarHorizonClientService,
     private readonly stellarService: StellarService,
+    private readonly replicaService: ReplicaService,
     @InjectQueue('webhooks') private readonly webhooksQueue: Queue,
     appLogger: AppLogger,
   ) {
@@ -81,6 +88,7 @@ export class HealthService {
 
   async check(): Promise<HealthCheckResult> {
     const dbStatus = await this.checkDatabase();
+    const replicaStatus = await this.checkReplica();
     const stellarStatus = await this.checkStellarNetwork();
     const horizonStreamStatus = this.checkHorizonStream();
     const horizonUrlsStatus = this.horizonClientService.getStatus();
@@ -111,6 +119,7 @@ export class HealthService {
       uptime: process.uptime(),
       services: {
         database: dbStatus,
+        replica: replicaStatus,
         stellar: stellarStatus,
         horizonStream: horizonStreamStatus,
         horizonUrls: horizonUrlsStatus,
@@ -119,6 +128,29 @@ export class HealthService {
         system: systemStatus,
       },
     };
+  }
+
+  private async checkReplica(): Promise<{
+    status: 'healthy' | 'degraded' | 'disabled';
+    lagSeconds: number | null;
+    message: string;
+  }> {
+    if (!this.replicaService.hasReplica) {
+      return { status: 'disabled', lagSeconds: null, message: 'No read replica configured' };
+    }
+    const lag = await this.replicaService.getReplicaLagSeconds();
+    if (lag === null) {
+      return { status: 'degraded', lagSeconds: null, message: 'Could not query replica lag' };
+    }
+    const threshold = 30;
+    if (lag > threshold) {
+      return {
+        status: 'degraded',
+        lagSeconds: lag,
+        message: `Replica lag ${lag.toFixed(1)}s exceeds threshold ${threshold}s`,
+      };
+    }
+    return { status: 'healthy', lagSeconds: lag, message: `Replica lag ${lag.toFixed(1)}s` };
   }
 
   private async checkDatabase(): Promise<{

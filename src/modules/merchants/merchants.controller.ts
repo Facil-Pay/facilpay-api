@@ -35,6 +35,7 @@ import { MerchantDomain } from './entities/merchant-domain.entity';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../../common/constants/roles';
+import { HttpCache } from '../../common/decorators/http-cache.decorator';
 
 @ApiTags('merchants')
 @ApiBearerAuth('bearer')
@@ -186,6 +187,7 @@ export class MerchantsController {
   // ============ Branding Endpoints ============
 
   @Get('me/branding')
+  @HttpCache(60, 'branding')
   @ApiOperation({
     summary: 'Get merchant branding',
     description: 'Returns the current branding configuration for the authenticated merchant. Returns defaults if not set.',

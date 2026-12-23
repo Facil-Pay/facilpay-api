@@ -12,9 +12,11 @@ import { WebhooksService } from './webhooks.service';
 import { WebhookDelivery, WebhookDeliveryStatus } from './entities/webhook-delivery.entity';
 import { WebhookEndpoint } from './entities/webhook-endpoint.entity';
 import { validateHeaders } from './header-security';
+import { payloadEventType } from './payload-serializers';
 import { truncateResponseBody } from './delivery-response';
 import { isPreviousSecretActive, signBody, signBodyEd25519 } from './webhook-signing';
 import { WebhookSigningKeysService } from './webhook-signing-keys.service';
+import { WebhookClientCertificatesService } from './webhook-client-certificates.service';
 import { performance } from 'perf_hooks';
 
 @Processor('webhooks', { limiter: { max: 10, duration: 1000 } })
@@ -32,13 +34,30 @@ export class WebhooksProcessor extends WorkerHost {
     appLogger: AppLogger,
     @Optional() private readonly awsDestinationService?: AwsDestinationService,
     @Optional() private readonly signingKeysService?: WebhookSigningKeysService,
+    @Optional() private readonly clientCertificatesService?: WebhookClientCertificatesService,
   ) {
     super();
     this.logger = appLogger.child({ module: WebhooksProcessor.name });
   }
 
-  async process(job: Job<{ deliveryId: string; endpointId: string; payload: any }>): Promise<any> {
-    const { deliveryId, endpointId, payload } = job.data;
+  async process(job: Job): Promise<any> {
+    // Route the outbox relay's fan-out job to WebhooksService.
+    if (job.name === 'dispatch_event') {
+      const { merchantId, event, data } = job.data as {
+        merchantId: string;
+        event: string;
+        data: Record<string, any>;
+        outboxEntryId: string;
+      };
+      await this.webhooksService.dispatchEventToMerchant(merchantId, event, data);
+      return { dispatched: true };
+    }
+
+    const { deliveryId, endpointId, payload } = job.data as {
+      deliveryId: string;
+      endpointId: string;
+      payload: any;
+    };
     const attempt = job.attemptsMade + 1; // 1 for first attempt, etc.
 
     const delivery = await this.deliveryRepo.findOne({ where: { id: deliveryId } });
@@ -76,17 +95,22 @@ export class WebhooksProcessor extends WorkerHost {
         signature = signBodyEd25519(body, await this.signingKeysService.getSigningKey());
       }
       if (endpoint.headers) validateHeaders(endpoint.headers);
+      // mTLS: present the endpoint's client certificate when one is configured.
+      const httpsAgent = isHttp
+        ? await this.clientCertificatesService?.getHttpsAgent(endpoint.id)
+        : undefined;
       const response = endpoint.destinationType && endpoint.destinationType !== 'http'
         ? await this.awsDestinationService!.deliver(endpoint, payload, deliveryId)
         : await firstValueFrom(
         this.httpService.post(endpoint.url, payload, {
           timeout: 10_000,
           maxRedirects: 0,
+          ...(httpsAgent ? { httpsAgent } : {}),
           headers: {
             ...endpoint.headers,
             'Content-Type': 'application/json',
             'X-FacilPay-Signature': signature,
-            'X-FacilPay-Event': payload.event || 'webhook',
+            'X-FacilPay-Event': payloadEventType(payload) || 'webhook',
             'X-FacilPay-Api-Version': endpoint.apiVersion || '2026-09-01',
           },
         }),

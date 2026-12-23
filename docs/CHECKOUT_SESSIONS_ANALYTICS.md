@@ -4,6 +4,16 @@
 
 This document covers advanced configuration options and analytics capabilities for checkout sessions beyond basic session creation and payment completion.
 
+Analytics requests that accept `storefrontId` can be restricted to one
+storefront owned by the authenticated merchant, for example:
+
+```http
+GET /v1/analytics/payments?storefrontId=123e4567-e89b-12d3-a456-426614174000
+Authorization: Bearer <token>
+```
+
+Omit the parameter to include all merchant storefronts.
+
 ## Session Expiration Management
 
 ### Automatic Expiry

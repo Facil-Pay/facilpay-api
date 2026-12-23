@@ -60,12 +60,9 @@ async function bootstrap() {
       '- **OAuth**: Register an app via `/v1/oauth/apps`, obtain scoped access with PKCE, and send `Authorization: Bearer <access_token>` to delegated endpoints.\n' +
       '- **Signed API keys**: Keys with `requireSignedRequests` require `X-FacilPay-Timestamp` and `X-FacilPay-Signature` using the separate one-time signing secret.\n\n' +
       '## Idempotency\n' +
-      'Payment creation supports idempotency via the `Idempotency-Key` request header. ' +
-      'Keys are valid for 24 hours. Reusing a key with a different payload returns 409 Conflict.\n\n' +
-      '## Request size limits and compression\n' +
-      'Request bodies are limited to `REQUEST_BODY_LIMIT` (default 100kb), or `AUTH_REQUEST_BODY_LIMIT` (default 16kb) on `/v1/auth` and `/v1/oauth` routes. ' +
-      'Oversized bodies return 413 Payload Too Large in the standard error format. ' +
-      'Responses of at least 1 KB are compressed with brotli or gzip when the client sends `Accept-Encoding`; Server-Sent Events are never compressed.',
+      'Payment creation, refunds and payment-link redemption support idempotency via the `Idempotency-Key` request header. ' +
+      'Keys are valid for 24 hours. Reusing a key with a different payload returns 422 Unprocessable Entity. ' +
+      'A response replayed from a stored result carries the `Idempotent-Replayed: true` header (exposed to browsers via CORS).',
     )
     .setVersion('1.0.0')
     .addServer('http://localhost:3000', 'Local development')

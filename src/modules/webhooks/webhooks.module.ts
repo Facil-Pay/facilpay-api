@@ -18,10 +18,20 @@ import { Event } from '../events/entities/event.entity';
 import { HooksController } from './hooks.controller';
 import { HooksService } from './hooks.service';
 import { AwsDestinationService } from './aws-destination.service';
+import { WebhookClientCertificate } from './entities/webhook-client-certificate.entity';
+import { WebhookClientCertificatesService } from './webhook-client-certificates.service';
+import { WebhookClientCertificatesController } from './webhook-client-certificates.controller';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([WebhookEndpoint, WebhookDelivery, WebhookReplay, WebhookSigningKey, Event]),
+    TypeOrmModule.forFeature([
+      WebhookEndpoint,
+      WebhookDelivery,
+      WebhookReplay,
+      WebhookSigningKey,
+      WebhookClientCertificate,
+      Event,
+    ]),
     ApiKeysModule,
     HttpModule,
     BullModule.registerQueue({
@@ -31,8 +41,20 @@ import { AwsDestinationService } from './aws-destination.service';
     UsersModule,
   ],
   // Public keys first so `/v1/webhooks/public-keys` is matched before parameterised routes.
-  controllers: [WebhookPublicKeysController, WebhooksController, HooksController],
-  providers: [WebhooksService, WebhooksProcessor, HooksService, AwsDestinationService, WebhookSigningKeysService],
+  controllers: [
+    WebhookPublicKeysController,
+    WebhooksController,
+    WebhookClientCertificatesController,
+    HooksController,
+  ],
+  providers: [
+    WebhooksService,
+    WebhooksProcessor,
+    HooksService,
+    AwsDestinationService,
+    WebhookSigningKeysService,
+    WebhookClientCertificatesService,
+  ],
   exports: [WebhooksService, WebhookSigningKeysService],
 })
 export class WebhooksModule {}

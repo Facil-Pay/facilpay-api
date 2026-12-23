@@ -62,6 +62,7 @@ POST /v1/webhooks
 | -------- | ---------- | -------- | -------------------------------------------------------- |
 | `url`    | `string`   | Yes      | HTTPS URL that will receive POST requests                |
 | `events` | `string[]` | Yes      | One or more supported event types to subscribe to        |
+| `payloadStyle` | `string` | No | `snapshot` (default) or `thin`; see [Thin payloads](#thin-payloads) |
 
 **Response — `201 Created`**
 
@@ -84,7 +85,7 @@ POST /v1/webhooks
 
 | Status | Condition                                        |
 | ------ | ------------------------------------------------ |
-| `400`  | Invalid URL or unknown event type                |
+| `400`  | Invalid URL, unknown event type or invalid filter |
 | `401`  | Missing or invalid JWT                           |
 
 ---
@@ -139,6 +140,7 @@ Update the URL, event subscriptions, or active status. All fields are optional �
 | `url`      | `string`   | No       | New HTTPS URL                                       |
 | `events`   | `string[]` | No       | Replacement set of event subscriptions               |
 | `isActive` | `boolean`  | No       | Enable or disable without deleting                  |
+| `filter`   | `string` or `null` | No | New [event filter](#event-filters); `null` removes it |
 
 **Response — `200 OK`**
 
@@ -277,6 +279,33 @@ Lists the deliveries for one of your endpoints, newest first, so you can find a 
 | `403`  | Endpoint belongs to another merchant          |
 | `404`  | Endpoint not found                            |
 
+## Event Filters
+
+An endpoint can have a `filter`, so that it only receives events it cares about:
+
+```json
+{
+  "url": "https://merchant.example.com/webhooks",
+  "events": ["payment.completed", "refund.issued"],
+  "filter": "amount > 1000 AND currency = \"USD\""
+}
+```
+
+A filter is one or more comparisons (`field operator value`) joined with `AND` and `OR`. `AND` binds tighter than `OR`; use parentheses to group.
+
+| Field | Type | Operators |
+| --- | --- | --- |
+| `amount` | number | `=` `!=` `>` `>=` `<` `<=` |
+| `event`, `status`, `currency`, `reason`, `reference` | text, in single or double quotes | `=` `!=` |
+
+- Text comparisons are case-sensitive.
+- `amount` is the payment, refund, invoice or disputed amount, depending on the event. For refunds, `currency` is the payment's currency.
+- A comparison on a field the event does not have never matches, not even with `!=`.
+- Filters are checked when you save the endpoint. Unknown fields and syntax errors return `400` with the reason.
+- Limits: 500 characters, 20 comparisons, 10 levels of parentheses.
+
+Events that do not match are not sent. They appear in the delivery list with status `skipped`, and do not count in delivery stats. Replays (`POST /v1/webhooks/:id/replay`) apply the endpoint's current filter too, and replay progress reports the number `skipped`.
+
 ## Payload Envelope
 
 Every webhook delivery uses the same envelope:
@@ -298,6 +327,23 @@ Every webhook delivery uses the same envelope:
 | `data`      | `object` | Event-specific payload (entity snapshots)    |
 
 The `data` object mirrors the persisted entity state at the moment of dispatch — consumers can use it directly without a follow-up API call.
+
+### Thin Payloads
+
+Set `payloadStyle` to `thin` when creating or updating an endpoint to receive only a reference to the object. Fetch the object from the API when you need its current state.
+
+```json
+{
+  "id": "0b8f6c52-6a0e-4c0e-9a55-1f7f0f0b7c11",
+  "type": "payment.completed",
+  "object": { "type": "payment", "id": "123e4567-e89b-12d3-a456-426614174000" },
+  "created": "2026-01-26T10:05:00.000Z"
+}
+```
+
+The event name is in `type`, not `event`. `object.id` is `null` when the event has no single object. A refund that failed before it was recorded refers to its payment.
+
+Signatures are computed the same way for both styles. Thin payloads look the same in every API version; the endpoint's version is still sent in `X-FacilPay-Api-Version`. REST hook subscriptions always receive snapshots.
 
 ### Dispute and Refund Lifecycle Payloads
 
@@ -560,6 +606,7 @@ A delivery is treated as failed if the endpoint returns a non-2xx status code, t
 | `success`     | Endpoint returned a 2xx response                               |
 | `failed`      | Most recent attempt failed; more retries may follow            |
 | `dead-letter` | All 6 attempts exhausted — delivery will not retry automatically |
+| `skipped`     | Not sent because the event did not match the endpoint's filter |
 
 ### Dead-Lettering
 
@@ -655,6 +702,81 @@ Ownership is enforced at the service layer — merchants can only create, view, 
 | ---------- | -------------------- |
 | **ADMIN**  | Yes                  |
 | **USER**   | Yes                  |
+
+## Mutual TLS (client certificates)
+
+Some receivers, such as banks and enterprise gateways, require mutual TLS (mTLS):
+the sender must show a client certificate during the TLS handshake. You can upload
+one certificate and private key per HTTP endpoint. Every delivery to that endpoint
+then presents the certificate.
+
+| Method and path | Scope | Description |
+| --- | --- | --- |
+| `PUT /v1/webhooks/:id/client-certificate` | `webhooks:write` | Upload a certificate, or replace the current one |
+| `GET /v1/webhooks/:id/client-certificate` | `webhooks:read` | Certificate and metadata (never the key) |
+| `DELETE /v1/webhooks/:id/client-certificate` | `webhooks:write` | Remove it; later deliveries present no certificate |
+
+```http
+PUT /v1/webhooks/123e4567-e89b-12d3-a456-426614174000/client-certificate
+Authorization: Bearer <your_jwt_token>
+Content-Type: application/json
+
+{
+  "certificate": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
+  "privateKey": "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----",
+  "passphrase": "only-if-the-key-is-encrypted"
+}
+```
+
+```json
+{
+  "id": "5b1f7a52-3c3e-4d7e-9b57-3f8f2d3c9a10",
+  "endpointId": "123e4567-e89b-12d3-a456-426614174000",
+  "certificatePem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n",
+  "fingerprintSha256": "A9:55:02:A0:...:A7:B5",
+  "subject": "CN=merchant-client.example.com\nO=Example Ltd",
+  "issuer": "CN=Example Issuing CA",
+  "serialNumber": "4482657FA5112D7D406B458E40A5BCFF234313EA",
+  "notBefore": "2026-12-21T00:00:00.000Z",
+  "notAfter": "2027-12-21T00:00:00.000Z",
+  "expiresInDays": 365,
+  "expiringSoon": false,
+  "expiryWarningSentAt": null,
+  "createdAt": "2026-12-21T10:00:00.000Z",
+  "updatedAt": "2026-12-21T10:00:00.000Z"
+}
+```
+
+**Validation.** An upload returns `400 Bad Request` when:
+
+- `certificate` is not PEM-encoded X.509. You can add up to 4 intermediate
+  certificates after the leaf certificate. Text outside the PEM blocks is rejected.
+- `privateKey` is not a PEM private key (PKCS#8, PKCS#1 RSA or SEC1 EC), or does not
+  match the certificate.
+- The key is encrypted and `passphrase` is missing or wrong. FacilPay uses the
+  passphrase once to decrypt the key and never stores it.
+- The certificate has already expired.
+- The endpoint is an SQS or EventBridge destination, or its URL does not start with
+  `https://`.
+
+**Key storage.** Private keys are encrypted at rest with AES-256-GCM using
+`WEBHOOK_CLIENT_CERT_ENCRYPTION_KEY` (see [ENVIRONMENT.md](./ENVIRONMENT.md)). No API
+response ever includes the key. If the encryption key is not configured, uploads
+return `503`. If a stored key cannot be decrypted, for example after the encryption
+key was changed, the delivery fails and is retried. It is never sent without the
+certificate.
+
+**Expiry warnings.** A daily job emails the merchant 30 days before a certificate
+expires, once per certificate. Uploading a replacement resets the warning. The
+`expiringSoon` field is `true` within those 30 days.
+
+FacilPay still verifies your server's certificate as usual. mTLS only adds our
+client certificate to the handshake. Configure your receiver to trust the issuer of
+the certificate you uploaded.
+
+Migration `1795600000002-CreateWebhookClientCertificates` creates the
+`webhook_client_certificates` table. Deleting an endpoint deletes its certificate.
+`npm run migrate:revert` drops the table.
 
 ## Amazon SQS and EventBridge destinations
 

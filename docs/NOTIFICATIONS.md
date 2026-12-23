@@ -208,6 +208,8 @@ The table below maps each merchant-facing email to the preference category that 
 | Webhook endpoint disabled          | Merchant   | —             | No                           |
 | API key expiry warning             | Merchant   | —             | No                           |
 | Scheduled report summary           | Merchant   | `reports`      | No                           |
+| Report delivery failed (SFTP/S3)   | Merchant and subscription recipients | — | No         |
+| Deprecated endpoint usage (weekly at most) | Merchant | —       | No                           |
 | Refund approval requested          | Merchant   | —             | No                           |
 | Refund approved / rejected         | Merchant   | —             | No                           |
 | Invoice created                    | Payer      | —             | No                           |

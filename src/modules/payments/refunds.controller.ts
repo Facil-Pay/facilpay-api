@@ -28,6 +28,8 @@ import { Permissions } from '../auth/decorators/permissions.decorator';
 import { PaymentsService } from './payments.service';
 import { RejectRefundDto } from './dto/reject-refund.dto';
 import { GetRefundsDto } from './dto/get-refunds.dto';
+import { SparseFields } from '../../common/decorators/sparse-fields.decorator';
+import { REFUND_FIELDS } from './payment-fields';
 
 @ApiTags('refunds')
 @ApiBearerAuth('bearer')
@@ -37,6 +39,7 @@ export class RefundsController {
   constructor(private readonly paymentsService: PaymentsService) {}
 
   @Get()
+  @SparseFields(...REFUND_FIELDS)
   @ApiOperation({
     summary: 'List refunds for the authenticated merchant',
     description:

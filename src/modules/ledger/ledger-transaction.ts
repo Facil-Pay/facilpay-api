@@ -89,7 +89,7 @@ export async function appendLedgerTransaction(
     );
   }
   const currency = first.currency.toUpperCase();
-  if (!/^[A-Z]{3}$/.test(currency)) {
+  if (!/^[A-Z0-9]{1,12}$/.test(currency)) {
     throw new UnbalancedLedgerTransactionError(
       `Invalid ledger currency: ${first.currency}`,
     );

@@ -437,6 +437,39 @@ export class EmailNotificationService {
     });
   }
 
+  /** Warns a merchant that the mTLS client certificate on a webhook endpoint expires soon. */
+  async sendWebhookClientCertificateExpiring(data: {
+    to: string;
+    certificateId: string;
+    endpointUrl: string;
+    subject: string;
+    fingerprintSha256: string;
+    expiresAt: Date;
+    daysUntilExpiry: number;
+    manageUrl: string;
+  }): Promise<void> {
+    await this.enqueue(
+      {
+        to: data.to,
+        subject: `Webhook client certificate expires in ${data.daysUntilExpiry} days`,
+        templateName: 'merchant-webhook-client-certificate-expiring',
+        templateData: {
+          endpointUrl: data.endpointUrl,
+          certificateSubject: data.subject,
+          fingerprintSha256: data.fingerprintSha256,
+          expiryDate: data.expiresAt.toISOString().slice(0, 10),
+          daysUntilExpiry: data.daysUntilExpiry,
+          manageUrl: data.manageUrl,
+        },
+        // Same category as the other webhook endpoint emails.
+        eventType: EmailEventType.PAYMENT_RECEIVED,
+        recipientRole: 'merchant',
+      },
+      // One warning per certificate version, even if the job is retried.
+      `webhook-client-cert-expiry-${data.certificateId}-${data.expiresAt.getTime()}`,
+    );
+  }
+
   async sendApiKeyExpiryWarning(data: {
     to: string;
     keyName: string;
@@ -463,6 +496,56 @@ export class EmailNotificationService {
       },
       `api-key-expiry-${data.apiKeyId}-${data.daysUntilExpiry}`,
     );
+  }
+
+  async sendDeprecatedEndpointNotice(
+    to: string,
+    endpoints: Array<{
+      endpoint: string;
+      apiKeyId: string | null;
+      callCount: number;
+      lastUsedAt: Date;
+      sunsetAt: Date;
+      link: string;
+    }>,
+  ): Promise<void> {
+    await this.enqueue({
+      to,
+      subject: 'Action required: you are using API endpoints that will be removed',
+      templateName: 'merchant-deprecated-endpoints',
+      templateData: {
+        endpoints: endpoints.map((entry) => ({
+          endpoint: entry.endpoint,
+          credential: entry.apiKeyId ?? 'Signed-in session',
+          callCount: entry.callCount,
+          lastUsed: entry.lastUsedAt.toISOString().slice(0, 10),
+          sunset: entry.sunsetAt.toISOString().slice(0, 10),
+          link: entry.link,
+        })),
+      },
+      eventType: EmailEventType.DEPRECATED_ENDPOINT_USAGE,
+      recipientRole: 'merchant',
+    });
+  }
+
+  async sendReportDeliveryFailed(
+    to: string,
+    data: {
+      destination: string;
+      fileName: string;
+      attempts: number;
+      error: string;
+      subscriptionId: string;
+    },
+  ): Promise<void> {
+    await this.enqueue({
+      to,
+      subject: `Report delivery failed: ${data.fileName}`,
+      templateName: 'merchant-report-delivery-failed',
+      templateData: data,
+      eventType: EmailEventType.REPORT_DELIVERY_FAILED,
+      recipientRole: 'merchant',
+    });
   }
 
   async sendMerchantReport(
@@ -606,6 +689,13 @@ export class EmailNotificationService {
       ccEmails?: string[];
       bccEmails?: string[];
       lateFeeAmount?: string;
+      branding?: {
+        displayName: string;
+        logo: string | null;
+        primaryColor: string;
+        supportEmail: string | null;
+        supportUrl: string | null;
+      };
     },
     jobId?: string,
   ): Promise<void> {
@@ -614,12 +704,17 @@ export class EmailNotificationService {
       to,
       cc: data.ccEmails,
       bcc: data.bccEmails,
-      subject: `Invoice ${data.invoiceNumber} from FacilPay`,
+      subject: `Invoice ${data.invoiceNumber} from ${data.branding?.displayName ?? 'FacilPay'}`,
       invoiceId,
       attachments,
       templateName: 'invoice-created',
       templateData: {
         ...templateData,
+        merchantName: data.branding?.displayName ?? 'FacilPay',
+        merchantLogo: data.branding?.logo ?? null,
+        primaryColor: data.branding?.primaryColor ?? '#1a1a2e',
+        supportEmail: data.branding?.supportEmail ?? null,
+        supportUrl: data.branding?.supportUrl ?? null,
         dueDate: formatDate(new Date(data.dueDate)),
         formattedAmount: formatMoney(data.amount, data.currency),
       },

@@ -27,6 +27,7 @@ The system records audit events for the following areas:
 - Administrative actions
   - User deletion
   - Role changes
+  - Merchant risk review escalations, resolutions and manual rule runs, plus system-raised risk flags (see [MERCHANT_RISK_REVIEWS.md](./MERCHANT_RISK_REVIEWS.md))
 
 Each entry captures the actor, the action taken, the affected resource, the request context, and a small amount of structured metadata.
 

@@ -224,14 +224,15 @@ Returns all Stellar assets configured for the authenticated merchant.
 POST /v1/stellar/assets/trustline
 ```
 
-Adds a trustline for a Stellar asset and marks it as accepted. If the asset already exists for the merchant, it is re-marked as accepted.
+Adds a trustline for a Stellar asset and marks it as accepted. The API reads the issuer account's `home_domain` and checks `/.well-known/stellar.toml` for the asset. If the asset is not listed or the issuer cannot be verified, the request must include `confirmUnverified: true`. Verification is refreshed weekly.
 
 **Request Body**
 
 ```json
 {
   "assetCode": "USDC",
-  "assetIssuer": "GAX3..."
+  "assetIssuer": "GAX3...",
+  "confirmUnverified": false
 }
 ```
 
@@ -239,16 +240,21 @@ Adds a trustline for a Stellar asset and marks it as accepted. If the asset alre
 | ------------ | -------- | -------- | ------------------------------ |
 | `assetCode`  | `string` | Yes      | The asset code (e.g. `USDC`)   |
 | `assetIssuer`| `string` | Yes      | The asset issuer public key    |
+| `confirmUnverified` | `boolean` | No | Explicitly allow enabling the asset when issuer verification fails |
 
 **Response — `200 OK`**
 
 Returns the created or updated `StellarAsset`.
+
+The response includes `isVerified`, `issuerHomeDomain`, and `verificationCheckedAt`. A verified asset has `isVerified: true`; an unverified asset can only be saved when explicitly confirmed.
+Apply migration `1795600000000-AddStellarAssetVerification` to add verification fields. It can be reversed with `npm run migrate:revert`.
 
 **Error Responses**
 
 | Status | Condition             |
 | ------ | --------------------- |
 | `400`  | Missing required fields |
+| `400`  | Issuer verification failed and `confirmUnverified` was not set to `true` |
 | `401`  | Missing or invalid JWT |
 
 ---
@@ -560,3 +566,167 @@ Migration `AddPaymentAttempts1793000000000` creates the `payment_attempts`
 table (`txHash`, `asset`, `amount`, `outcome`, `reason`, indexed by
 `paymentId`, with a unique constraint on `(paymentId, txHash)`); the revert
 drops the table.
+
+---
+
+## Saved Payout Recipients
+
+Merchants who pay the same suppliers repeatedly can save them as payout
+recipients instead of re-entering the destination address on every payout.
+Recipients are scoped to the authenticated merchant and can be referenced by
+`recipientId` when creating a payout.
+
+All endpoints require a valid JWT and are scoped to the authenticated merchant.
+
+```
+GET    /v1/payout-recipients
+POST   /v1/payout-recipients
+GET    /v1/payout-recipients/:id
+PATCH  /v1/payout-recipients/:id
+DELETE /v1/payout-recipients/:id
+```
+
+### Create a Recipient
+
+```
+POST /v1/payout-recipients
+```
+
+**Request Body**
+
+```json
+{
+  "name": "Acme Supplies",
+  "stellarAddress": "GABCD...",
+  "federationAddress": "supplier*example.com",
+  "memo": "INV-1042",
+  "assetCode": "USDC",
+  "assetIssuer": "GAX3..."
+}
+```
+
+| Field               | Type     | Required | Description                                                       |
+| ------------------- | -------- | -------- | ----------------------------------------------------------------- |
+| `name`              | `string` | Yes      | Human-readable label for the recipient                            |
+| `stellarAddress`    | `string` | No*      | Stellar public key (`G...`)                                       |
+| `federationAddress` | `string` | No*      | Stellar federation address (`name*domain`)                        |
+| `memo`              | `string` | No       | Default memo attached to payouts to this recipient                |
+| `assetCode`         | `string` | Yes      | Asset code (e.g. `USDC`, `XLM`)                                   |
+| `assetIssuer`       | `string` | No       | Asset issuer public key; required for non-native assets           |
+
+\* At least one of `stellarAddress` or `federationAddress` must be provided.
+When a federation address is supplied it is resolved and the resulting Stellar
+account is stored alongside it.
+
+**Address verification**
+
+On create the destination account is verified against Horizon:
+
+- The account must exist on the network (otherwise `400`).
+- For non-native assets, the account must hold a trustline for the requested
+  asset (otherwise `400`).
+
+**Step-up auth**
+
+When step-up authentication is enabled for the merchant, creating a recipient
+requires a valid step-up token (see the step-up auth documentation). Requests
+without one are rejected with `403`.
+
+**Response — `201 Created`**
+
+```json
+{
+  "id": "123e4567-e89b-12d3-a456-426614174000",
+  "merchantId": "abc123",
+  "name": "Acme Supplies",
+  "stellarAddress": "GABCD...",
+  "federationAddress": "supplier*example.com",
+  "memo": "INV-1042",
+  "assetCode": "USDC",
+  "assetIssuer": "GAX3...",
+  "verifiedAt": "2026-01-26T10:00:00.000Z",
+  "createdAt": "2026-01-26T10:00:00.000Z",
+  "updatedAt": "2026-01-26T10:00:00.000Z"
+}
+```
+
+### List Recipients
+
+```
+GET /v1/payout-recipients
+```
+
+Returns the merchant's saved recipients, newest first.
+
+**Response — `200 OK`**
+
+```json
+[
+  {
+    "id": "123e4567-e89b-12d3-a456-426614174000",
+    "merchantId": "abc123",
+    "name": "Acme Supplies",
+    "stellarAddress": "GABCD...",
+    "federationAddress": null,
+    "memo": "INV-1042",
+    "assetCode": "USDC",
+    "assetIssuer": "GAX3...",
+    "verifiedAt": "2026-01-26T10:00:00.000Z",
+    "createdAt": "2026-01-26T10:00:00.000Z",
+    "updatedAt": "2026-01-26T10:00:00.000Z"
+  }
+]
+```
+
+### Get, Update and Delete a Recipient
+
+```
+GET    /v1/payout-recipients/:id
+PATCH  /v1/payout-recipients/:id
+DELETE /v1/payout-recipients/:id
+```
+
+`PATCH` accepts any subset of `name`, `stellarAddress`, `federationAddress`,
+`memo`, `assetCode` and `assetIssuer`. When the destination address or asset
+changes, the address is re-verified (existence and trustline) before the update
+is saved. `DELETE` returns `204 No Content`.
+
+**Error Responses**
+
+| Status | Condition                                                       |
+| ------ | --------------------------------------------------------------- |
+| `400`  | Invalid address, account does not exist, or missing trustline   |
+| `401`  | Missing or invalid JWT                                          |
+| `403`  | Step-up authentication required                                 |
+| `404`  | Recipient not found (or belongs to another merchant)            |
+
+### Using a Recipient on a Payout
+
+Payout creation accepts an optional `recipientId`:
+
+```json
+{
+  "recipientId": "123e4567-e89b-12d3-a456-426614174000",
+  "amount": "250.00",
+  "assetCode": "USDC",
+  "assetIssuer": "GAX3..."
+}
+```
+
+When `recipientId` is supplied, the destination address, memo and asset are
+taken from the saved recipient (explicit fields, if also provided, must match
+the recipient). The recipient must belong to the authenticated merchant.
+
+**Pre-payout re-validation**
+
+Before each payout is submitted, the recipient's address is re-validated
+against Horizon: the account must still exist and, for non-native assets, still
+hold the trustline. If validation fails the payout is rejected with `400` and
+the recipient's `verifiedAt` timestamp is not updated.
+
+### Database
+
+Migration `CreatePayoutRecipients1793100000000` creates the
+`payout_recipients` table (`merchantId`, `name`, `stellarAddress`,
+`federationAddress`, `memo`, `assetCode`, `assetIssuer`, `verifiedAt`,
+indexed by `merchantId`); the revert drops the table.

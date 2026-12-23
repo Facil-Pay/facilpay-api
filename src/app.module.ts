@@ -1,5 +1,6 @@
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module';
+import { CronModule } from './modules/cron/cron.module';
 import { HttpMetricsMiddleware } from './modules/metrics/http-metrics.middleware';
 import { RequestLogsModule } from './modules/request-logs/request-logs.module';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -32,6 +33,7 @@ import { SessionsModule } from './modules/sessions/sessions.module';
 import { CheckoutSessionsModule } from './modules/checkout-sessions/checkout-sessions.module';
 import { SecurityHeadersMiddleware } from './common/middleware/security-headers.middleware';
 import { ETagInterceptor } from './common/interceptors/etag.interceptor';
+import { SparseFieldsInterceptor } from './common/interceptors/sparse-fields.interceptor';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { EventsModule } from './modules/events/events.module';
 import { ReportsModule } from './modules/reports/reports.module';
@@ -45,8 +47,10 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { UnmatchedTransactionsModule } from './modules/unmatched-transactions/unmatched-transactions.module';
 import { AnchorsModule } from './modules/anchors/anchors.module';
 import { ExportsModule } from './modules/exports/exports.module';
+import { RiskReviewsModule } from './modules/admin/risk-reviews/risk-reviews.module';
 
 import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
+import { CronLockModule } from './modules/cron-lock/cron-lock.module';
 
 @Module({
   imports: [
@@ -64,9 +68,12 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     }),
     ThrottlerConfigModule,
     LoggerModule,
+    CacheModule,
     CorsModule,
     MetricsModule,
+    CronModule,
     MaintenanceModule,
+    CronLockModule,
     DatabaseModule,
     HealthModule,
     UsersModule,
@@ -95,13 +102,23 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     UnmatchedTransactionsModule,
     AnchorsModule,
     ExportsModule,
+    RiskReviewsModule,
   ],
   controllers: [AppController],
   providers: [
     AppService,
     {
       provide: APP_INTERCEPTOR,
+      useClass: HttpCacheInterceptor,
+    },
+    {
+      provide: APP_INTERCEPTOR,
       useClass: ETagInterceptor,
+    },
+    // After ETagInterceptor, so ETags are computed from the trimmed body.
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: SparseFieldsInterceptor,
     },
   ],
 })

@@ -5,9 +5,10 @@ import {
   MaxLength,
   Matches,
   IsNotEmpty,
+  IsOptional,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class RegisterDto {
   @Transform(({ value }) =>
@@ -39,4 +40,13 @@ export class RegisterDto {
     maxLength: 128,
   })
   password: string;
+
+  @IsOptional()
+  @IsString()
+  @ApiPropertyOptional({
+    description:
+      'reCAPTCHA token from the client. Required when CAPTCHA verification is enabled.',
+    example: '03AGdBq27X...',
+  })
+  captchaToken?: string;
 }

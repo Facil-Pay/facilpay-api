@@ -77,6 +77,10 @@ export class Invoice {
   @Column({ type: 'uuid' })
   merchantId: string;
 
+  @Index('IDX_invoices_storefrontId')
+  @Column({ type: 'uuid', nullable: true })
+  storefrontId: string | null;
+
   @Column({ type: 'varchar', length: 320 })
   customerEmail: string;
 
