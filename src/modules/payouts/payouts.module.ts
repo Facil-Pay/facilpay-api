@@ -12,6 +12,7 @@ import { WebhooksModule } from '../webhooks/webhooks.module';
 import { EventsModule } from '../events/events.module';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { PAYOUTS_QUEUE, PayoutsService } from './payouts.service';
+import { PayoutReconciliationService } from './payout-reconciliation.service';
 import { PayoutsProcessor } from './payouts.processor';
 import { AdminPayoutsController, PayoutsController } from './payouts.controller';
 import { PayoutRecipientsController } from './payout-recipients.controller';

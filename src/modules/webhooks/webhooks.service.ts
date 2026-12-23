@@ -6,13 +6,19 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { AppLogger } from '../logger/logger.service';
 import { Logger } from 'pino';
 import { WebhookEndpoint } from './entities/webhook-endpoint.entity';
 import { WebhookDelivery, WebhookDeliveryStatus } from './entities/webhook-delivery.entity';
-import { getSerializer, CURRENT_API_VERSION, isValidApiVersion } from './payload-serializers';
+import {
+  getSerializer,
+  CURRENT_API_VERSION,
+  DEFAULT_PAYLOAD_STYLE,
+  isValidApiVersion,
+  payloadEventType,
+} from './payload-serializers';
 import { CreateWebhookEndpointDto } from './dto/create-webhook-endpoint.dto';
 import { UpdateWebhookEndpointDto } from './dto/update-webhook-endpoint.dto';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -29,6 +35,9 @@ import { DEFAULT_SIGNATURE_SCHEME } from './webhook-signing';
 
 export const DEFAULT_SECRET_GRACE_PERIOD_HOURS = 24;
 
+/** Event name of a stored delivery: `event` in snapshots, `type` in thin payloads. */
+const DELIVERY_EVENT_SQL = "COALESCE(delivery.payload->>'event', delivery.payload->>'type')";
+
 export interface WebhookDeliveryView {
   id: string;
   eventType: string | null;
@@ -43,10 +52,9 @@ export interface WebhookDeliveryView {
 }
 
 function toDeliveryView(delivery: WebhookDelivery): WebhookDeliveryView {
-  const event: unknown = delivery.payload?.event;
   return {
     id: delivery.id,
-    eventType: typeof event === 'string' ? event : null,
+    eventType: payloadEventType(delivery.payload),
     status: delivery.status,
     attempts: delivery.attempts,
     responseCode: delivery.lastResponseCode,
@@ -105,7 +113,7 @@ export class WebhooksService {
     const apiVersion = dto.apiVersion && isValidApiVersion(dto.apiVersion)
       ? dto.apiVersion
       : CURRENT_API_VERSION;
-    const endpoint = this.repo.create({ ...dto, url: dto.url ?? '', destinationType: dto.destinationType ?? 'http', signatureScheme: dto.signatureScheme ?? DEFAULT_SIGNATURE_SCHEME, merchantId, secret, apiVersion });
+    const endpoint = this.repo.create({ ...dto, url: dto.url ?? '', destinationType: dto.destinationType ?? 'http', signatureScheme: dto.signatureScheme ?? DEFAULT_SIGNATURE_SCHEME, payloadStyle: dto.payloadStyle ?? DEFAULT_PAYLOAD_STYLE, merchantId, secret, apiVersion });
     const saved = await this.repo.save(endpoint);
     this.logger.info({ endpointId: saved.id, merchantId }, 'Webhook endpoint registered');
     return saved;
@@ -192,14 +200,14 @@ export class WebhooksService {
   async sendTest(id: string, merchantId: string): Promise<{ delivered: boolean; statusCode: number | null; error: string | null }> {
     const endpoint = await this.findOwned(id, merchantId);
 
-    const payload = {
-      event: 'test',
-      timestamp: new Date().toISOString(),
-      data: {
-        message: 'This is a test event from FacilPay',
-        endpointId: endpoint.id,
-      },
+    const data = {
+      message: 'This is a test event from FacilPay',
+      endpointId: endpoint.id,
     };
+    const payload =
+      endpoint.payloadStyle === 'thin'
+        ? getSerializer(endpoint.apiVersion ?? CURRENT_API_VERSION).serializeThin('test', data)
+        : { event: 'test', timestamp: new Date().toISOString(), data };
 
     await this.dispatchEventToEndpoint(endpoint, payload);
 
@@ -208,11 +216,16 @@ export class WebhooksService {
 
   async dispatchEventToMerchant(merchantId: string, event: string, data: any, eventId?: string): Promise<void> {
     const endpoints = await this.repo.find({ where: { merchantId, isActive: true } });
+    // Thin payloads always need an id; share it so every endpoint sees the same event.
+    const thinEventId = eventId ?? randomUUID();
 
     for (const endpoint of endpoints) {
       if (endpoint.events.includes(event as any)) {
         const serializer = getSerializer(endpoint.apiVersion ?? CURRENT_API_VERSION);
-        const payload = serializer.serialize(event, data, eventId);
+        const payload =
+          endpoint.payloadStyle === 'thin'
+            ? serializer.serializeThin(event, data, thinEventId)
+            : serializer.serialize(event, data, eventId);
         await this.dispatchEventToEndpoint(endpoint, payload);
       }
     }
@@ -388,7 +401,7 @@ export class WebhooksService {
       .andWhere('delivery.createdAt <= :to', { to })
       .andWhere('delivery.replayId IS NULL');
     if (dto.eventTypes?.length) {
-      query.andWhere("delivery.payload->>'event' IN (:...eventTypes)", {
+      query.andWhere(`${DELIVERY_EVENT_SQL} IN (:...eventTypes)`, {
         eventTypes: dto.eventTypes,
       });
     }
@@ -512,7 +525,7 @@ export class WebhooksService {
       query.andWhere('delivery.status = :status', { status: dto.status });
     }
     if (dto.eventType) {
-      query.andWhere("delivery.payload->>'event' = :eventType", {
+      query.andWhere(`${DELIVERY_EVENT_SQL} = :eventType`, {
         eventType: dto.eventType,
       });
     }

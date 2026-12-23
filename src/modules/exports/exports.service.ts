@@ -13,13 +13,17 @@ export type ExportType =
   | 'refunds'
   | 'ledger'
   | 'checkout_sessions'
+  | 'payout_reconciliation'
   | 'quickbooks_iif'
   | 'quickbooks_csv'
   | 'xero_csv';
 
+type AccountingExportType = 'quickbooks_iif' | 'quickbooks_csv' | 'xero_csv';
+
+/** Exports read straight from one table. */
 type StandardExportType = Exclude<
   ExportType,
-  'quickbooks_iif' | 'quickbooks_csv' | 'xero_csv'
+  AccountingExportType | 'payout_reconciliation'
 >;
 
 /**
@@ -344,7 +348,10 @@ function comparisonOperator(operator: SegmentRuleOperator): string {
 }
 
 export class DatabaseExportsSource implements ExportsSource {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly payoutReconciliation?: PayoutReconciliationExportSource,
+  ) {}
 
   async getAccountMappings(
     merchantId: string,
@@ -383,6 +390,13 @@ export class DatabaseExportsSource implements ExportsSource {
 
     if (isAccountingExport(resource)) {
       yield* this.streamAccountingRows(filters, batchSize, merchantId);
+      return;
+    }
+    if (resource === 'payout_reconciliation') {
+      if (!this.payoutReconciliation) {
+        throw new Error('Payout reconciliation exports are not configured');
+      }
+      yield* this.payoutReconciliation.streamExportRows(merchantId, filters, batchSize);
       return;
     }
 
@@ -861,7 +875,9 @@ export function sanitizeCsvCell(value: unknown): string {
 }
 
 /**
- * Serialise rows to CSV using the given column order, header row first.
+ * Flatten checkout session consent fields so they are exported as scalar
+ * columns (consentCollection, termsUrl, consentGivenAt, consentIp) rather than
+ * nested JSON.
  */
 export function buildCsv(columns: string[], rows: object[]): string {
   const lines = [columns.map(sanitizeCsvCell).join(',')];

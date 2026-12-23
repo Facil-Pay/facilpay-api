@@ -149,6 +149,14 @@ deployment IAM role). The runtime principal must have `sts:AssumeRole` permissio
 on configured merchant roles. See [WEBHOOKS.md](WEBHOOKS.md) for trust policies,
 merchant-specific external IDs, and required queue/event-bus permissions.
 
+## GraphQL
+
+| Variable | Description | Default | Required | Example |
+| --- | --- | --- | --- | --- |
+| `GRAPHQL_MAX_DEPTH` | Deepest nesting a query may use | `8` | No | `6` |
+| `GRAPHQL_MAX_COMPLEXITY` | Highest query cost accepted; list fields multiply by their `limit` | `5000` | No | `2000` |
+| `GRAPHQL_INTROSPECTION` | Allow schema introspection | on, except when `NODE_ENV=production` | No | `true` |
+
 ## API request signing
 
 | Variable | Description | Default | Required | Example |

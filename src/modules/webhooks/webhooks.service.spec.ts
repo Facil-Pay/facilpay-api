@@ -313,7 +313,7 @@ describe('WebhooksService', () => {
 
             expect(result).toEqual({ jobId: 'replay-1', total: 2, status: 'processing' });
             expect(query.andWhere).toHaveBeenCalledWith(
-                "delivery.payload->>'event' IN (:...eventTypes)",
+                "COALESCE(delivery.payload->>'event', delivery.payload->>'type') IN (:...eventTypes)",
                 { eventTypes: ['payment.completed'] },
             );
             expect(query.andWhere).toHaveBeenCalledWith('delivery.replayId IS NULL');

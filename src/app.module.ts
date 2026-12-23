@@ -33,6 +33,7 @@ import { SessionsModule } from './modules/sessions/sessions.module';
 import { CheckoutSessionsModule } from './modules/checkout-sessions/checkout-sessions.module';
 import { SecurityHeadersMiddleware } from './common/middleware/security-headers.middleware';
 import { ETagInterceptor } from './common/interceptors/etag.interceptor';
+import { SparseFieldsInterceptor } from './common/interceptors/sparse-fields.interceptor';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { EventsModule } from './modules/events/events.module';
 import { ReportsModule } from './modules/reports/reports.module';
@@ -106,6 +107,11 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     {
       provide: APP_INTERCEPTOR,
       useClass: ETagInterceptor,
+    },
+    // After ETagInterceptor, so ETags are computed from the trimmed body.
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: SparseFieldsInterceptor,
     },
   ],
 })

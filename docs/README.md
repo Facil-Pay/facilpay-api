@@ -9,6 +9,7 @@ Welcome to the FacilPay API documentation. This directory contains detailed guid
 - [Testing](./TESTING.md) — How to run and write unit and e2e tests
 - [Database Migrations](./DATABASE_MIGRATIONS.md) — Creating and running migrations
 - [API Conventions](./API_CONVENTIONS.md) — Pagination, filtering, sorting, and HTTP headers
+- [GraphQL](./GRAPHQL.md) — Read-only queries across resources
 
 ## Core Features
 
