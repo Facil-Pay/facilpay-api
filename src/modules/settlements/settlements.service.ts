@@ -89,6 +89,7 @@ export class SettlementsService {
     private readonly authService: AuthService,
     private readonly stellarService: StellarService,
     private readonly auditLogsService: AuditLogsService,
+    readonly cronLockService: CronLockService,
   ) {
     this.settleOnGross =
       String(

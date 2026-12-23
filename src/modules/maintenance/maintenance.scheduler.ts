@@ -9,10 +9,13 @@ export class MaintenanceScheduler {
   constructor(
     private readonly maintenanceService: MaintenanceService,
     private readonly appLogger: AppLogger,
+    readonly cronLockService: CronLockService,
   ) {}
 
   /**
-   * Run data retention job daily at 2:00 AM UTC
+   * Run data retention job daily at 2:00 AM UTC.
+   *
+   * @SingletonCron ensures only one replica executes this per tick.
    */
   @SingletonCron('0 2 * * *', {
     name: 'dataRetention',

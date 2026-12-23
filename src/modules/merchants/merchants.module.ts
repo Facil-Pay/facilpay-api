@@ -41,4 +41,4 @@ import { StorefrontsService } from './storefronts.service';
   providers: [MerchantsService, GeoLookupService, MerchantLimitsService, StorefrontsService],
   exports: [MerchantsService, GeoLookupService, MerchantLimitsService, StorefrontsService],
 })
-export class MerchantsModule { }
+export class MerchantsModule {}

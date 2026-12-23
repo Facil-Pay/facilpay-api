@@ -40,8 +40,24 @@ export class WebhooksProcessor extends WorkerHost {
     this.logger = appLogger.child({ module: WebhooksProcessor.name });
   }
 
-  async process(job: Job<{ deliveryId: string; endpointId: string; payload: any }>): Promise<any> {
-    const { deliveryId, endpointId, payload } = job.data;
+  async process(job: Job): Promise<any> {
+    // Route the outbox relay's fan-out job to WebhooksService.
+    if (job.name === 'dispatch_event') {
+      const { merchantId, event, data } = job.data as {
+        merchantId: string;
+        event: string;
+        data: Record<string, any>;
+        outboxEntryId: string;
+      };
+      await this.webhooksService.dispatchEventToMerchant(merchantId, event, data);
+      return { dispatched: true };
+    }
+
+    const { deliveryId, endpointId, payload } = job.data as {
+      deliveryId: string;
+      endpointId: string;
+      payload: any;
+    };
     const attempt = job.attemptsMade + 1; // 1 for first attempt, etc.
 
     const delivery = await this.deliveryRepo.findOne({ where: { id: deliveryId } });

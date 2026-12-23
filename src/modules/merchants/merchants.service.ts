@@ -432,4 +432,20 @@ export class MerchantsService {
       requiresReReview: saved.requiresReReview,
     };
   }
+
+  async getBranding(merchantId: string): Promise<MerchantBranding | null> {
+    return this.brandingRepo.findOneBy({ merchantId });
+  }
+
+  async upsertBranding(merchantId: string, dto: UpdateBrandingDto): Promise<MerchantBranding> {
+    let branding = await this.brandingRepo.findOneBy({ merchantId });
+    if (!branding) {
+      branding = this.brandingRepo.create({ merchantId });
+    }
+    Object.assign(branding, dto);
+    const saved = await this.brandingRepo.save(branding);
+    // Invalidate cached branding responses for this merchant.
+    await this.cacheService?.delByPattern('http:branding:*');
+    return saved;
+  }
 }

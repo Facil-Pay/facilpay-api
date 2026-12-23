@@ -259,8 +259,9 @@ export class PaymentLinksService {
       maxCompletions: dto.maxCompletions ?? null,
       locale: this.resolveLinkLocale(dto.locale),
     });
-    return this.repo.save(link);
-  }
+    const saved = await this.repo.save(link);
+    await this.cacheService?.delByPattern('http:payment-links:*');
+    return saved;
 
   async duplicate(
     id: string,
@@ -382,6 +383,7 @@ export class PaymentLinksService {
     if (link.merchantId !== merchantId) throw new ForbiddenException();
     link.isActive = false;
     await this.repo.save(link);
+    await this.cacheService?.delByPattern('http:payment-links:*');
   }
 
   /**
@@ -493,8 +495,9 @@ export class PaymentLinksService {
       link.customFields = dto.customFields as CustomField[];
     }
 
-    return this.repo.save(link);
-  }
+    const saved = await this.repo.save(link);
+    await this.cacheService?.delByPattern('http:payment-links:*');
+    return saved;
 
   async getResolvedSuccessUrl(paymentLinkId: string, paymentId: string): Promise<string | null> {
     const link = await this.repo.findOneBy({ id: paymentLinkId });

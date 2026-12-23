@@ -50,6 +50,7 @@ import { ExportsModule } from './modules/exports/exports.module';
 import { RiskReviewsModule } from './modules/admin/risk-reviews/risk-reviews.module';
 
 import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
+import { CronLockModule } from './modules/cron-lock/cron-lock.module';
 
 @Module({
   imports: [
@@ -67,10 +68,12 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
     }),
     ThrottlerConfigModule,
     LoggerModule,
+    CacheModule,
     CorsModule,
     MetricsModule,
     CronModule,
     MaintenanceModule,
+    CronLockModule,
     DatabaseModule,
     HealthModule,
     UsersModule,
@@ -104,6 +107,10 @@ import { AdminMetricsModule } from './modules/admin/admin-metrics.module';
   controllers: [AppController],
   providers: [
     AppService,
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: HttpCacheInterceptor,
+    },
     {
       provide: APP_INTERCEPTOR,
       useClass: ETagInterceptor,
