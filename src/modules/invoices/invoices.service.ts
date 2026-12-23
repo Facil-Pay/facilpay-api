@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { DataSource, Repository, QueryRunner } from 'typeorm';
 import { randomBytes } from 'crypto';
 import type { Response } from 'express';
@@ -399,7 +399,7 @@ export class InvoicesService {
     if (settled?.status === InvoiceStatus.PAID) await this.dispatchInvoiceEvent('invoice.paid', settled);
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
   async markOverdueInvoices(): Promise<void> {
     const overdueInvoices = await this.invoiceRepository.find({
       where: { status: InvoiceStatus.OPEN },
@@ -459,7 +459,7 @@ export class InvoicesService {
     });
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_1AM, { timeZone: 'UTC' })
+  @SingletonCron(CronExpression.EVERY_DAY_AT_1AM, { timeZone: 'UTC' })
   async processInvoiceTerms(now = new Date()): Promise<void> {
     const invoices = await this.invoiceRepository.find({ where: [
       { status: InvoiceStatus.OPEN }, { status: InvoiceStatus.OVERDUE },

@@ -23,10 +23,11 @@ import type {
   WebAuthnCredential as SimpleWebAuthnCredential,
 } from '@simplewebauthn/server';
 import { IsNull, LessThan, MoreThan, Repository } from 'typeorm';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { User } from '../users/user.entity';
 import { WebAuthnChallenge } from './entities/webauthn-challenge.entity';
 import { WebAuthnCredential } from './entities/webauthn-credential.entity';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000;
 
@@ -257,7 +258,7 @@ export class WebAuthnService {
     if (!result.affected) throw new NotFoundException('Passkey not found');
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_2AM)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_2AM)
   async pruneExpiredChallenges(): Promise<void> {
     await this.challengeRepository.delete({ expiresAt: LessThan(new Date()) });
   }

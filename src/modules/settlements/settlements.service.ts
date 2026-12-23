@@ -11,7 +11,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { createHash, randomBytes } from 'crypto';
 import { LedgerAccount, LedgerReferenceType } from '../ledger/ledger-entry.entity';
 import { appendLedgerTransaction } from '../ledger/ledger-transaction';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { Settlement } from './entities/settlement.entity';
 import { SettlementAdjustment } from './entities/settlement-adjustment.entity';
@@ -31,6 +31,7 @@ import {
 } from '../../common/interfaces/paginated-result.interface';
 import { EventsService } from '../events/events.service';
 import { SettlementStatus } from './entities/settlement.entity';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 interface SettlementStatementRow {
   paymentId: string;
@@ -796,12 +797,12 @@ export class SettlementsService {
     await this.processSettlementsForSchedule(SettlementSchedule.DAILY);
   }
 
-  @Cron('0 0 * * 0', { timeZone: 'UTC' })
+  @SingletonCron('0 0 * * 0', { timeZone: 'UTC' })
   async runWeeklySettlements(): Promise<void> {
     await this.processSettlementsForSchedule(SettlementSchedule.WEEKLY);
   }
 
-  @Cron('0 0 1 * *', { timeZone: 'UTC' })
+  @SingletonCron('0 0 1 * *', { timeZone: 'UTC' })
   async runMonthlySettlements(): Promise<void> {
     await this.processSettlementsForSchedule(SettlementSchedule.MONTHLY);
   }
@@ -809,7 +810,7 @@ export class SettlementsService {
   /**
    * Daily job to release matured reserves
    */
-  @Cron(CronExpression.EVERY_DAY_AT_1AM)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_1AM)
   async releaseMaturedReserves(): Promise<void> {
     this.logger.log('Starting reserve release job...');
 

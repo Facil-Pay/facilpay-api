@@ -19,7 +19,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { AnchorConfig } from './entities/anchor-config.entity';
 import { AnchorWithdrawal, AnchorWithdrawalStatus } from './entities/anchor-withdrawal.entity';
@@ -31,6 +31,7 @@ import { EventsService } from '../events/events.service';
 import { StellarService } from '../stellar/stellar.service';
 import { AppLogger } from '../logger/logger.service';
 import { Logger } from 'pino';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 /** Statuses that require polling the anchor for an update. */
 const POLLING_STATUSES = new Set([
@@ -233,7 +234,7 @@ export class Sep24Service {
    * Polls each in-flight withdrawal at the anchor and updates local state.
    * Runs every minute. On PENDING_STELLAR, dispatches the on-chain send.
    */
-  @Cron(CronExpression.EVERY_MINUTE)
+  @SingletonCron(CronExpression.EVERY_MINUTE)
   async pollWithdrawals(): Promise<void> {
     const pending = await this.withdrawalRepo
       .createQueryBuilder('w')

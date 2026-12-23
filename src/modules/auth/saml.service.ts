@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { DataSource, LessThan, MoreThan } from 'typeorm';
 import { SAML, ValidateInResponseTo, type Profile } from '@node-saml/node-saml';
 import { DOMParser } from '@xmldom/xmldom';
@@ -14,6 +14,7 @@ import { MerchantMember, TeamRole } from '../team/entities/merchant-member.entit
 import { User } from '../users/user.entity';
 import { AuditLog } from '../audit-logs/audit-log.entity';
 import { AuthService } from './auth.service';
+import { SingletonCron } from '../cron/singleton-cron.decorator';
 
 @Injectable()
 export class SamlService {
@@ -146,6 +147,6 @@ export class SamlService {
     return this.auth.completeSsoLogin(user, ip, userAgent);
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_2AM)
+  @SingletonCron(CronExpression.EVERY_DAY_AT_2AM)
   async prune() { await this.db.getRepository(SamlState).delete({ expiresAt: LessThan(new Date()) }); }
 }

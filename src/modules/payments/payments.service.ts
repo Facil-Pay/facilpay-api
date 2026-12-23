@@ -19,7 +19,7 @@ import {
   Repository,
   SelectQueryBuilder,
 } from 'typeorm';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { Payment, PaymentStatus } from './payment.entity';
 import { PaymentAttempt } from './payment-attempt.entity';
@@ -2147,7 +2147,7 @@ export class PaymentsService {
    * Runs every minute per acceptance criteria for #176.
    * Processes payments in bounded batches to prevent unbounded processing under high load.
    */
-  @Cron(CronExpression.EVERY_MINUTE)
+  @SingletonCron(CronExpression.EVERY_MINUTE)
   async expirePendingPayments(): Promise<void> {
     const batchSize = this.configService.get<number>(
       'PAYMENT_EXPIRY_BATCH_SIZE',
@@ -2814,7 +2814,7 @@ export class PaymentsService {
     return saved;
   }
 
-  @Cron(CronExpression.EVERY_HOUR)
+  @SingletonCron(CronExpression.EVERY_HOUR)
   async expirePendingRefundApprovals(): Promise<void> {
     const result = await this.refundRepository
       .createQueryBuilder()
