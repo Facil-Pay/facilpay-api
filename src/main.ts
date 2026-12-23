@@ -6,12 +6,16 @@ import { AppLogger } from './modules/logger/logger.service';
 import { ValidationPipe, UnprocessableEntityException } from '@nestjs/common';
 import { CorsConfigService } from './modules/cors/cors-config.service';
 import { parseTrustedProxyList } from './modules/merchants/ip-utils';
+import { configureHttpTransport } from './common/middleware/http-transport';
 
 // Initialize tracing before app bootstrap
 initializeTracing();
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  // Nest's default body parsers are replaced by configureHttpTransport(), which
+  // applies REQUEST_BODY_LIMIT / AUTH_REQUEST_BODY_LIMIT and still exposes the
+  // raw request bytes as req.rawBody for webhook signature verification.
+  const app = await NestFactory.create(AppModule, { bodyParser: false });
 
   // Only trust X-Forwarded-For when the connecting peer is a known reverse
   // proxy. When TRUSTED_PROXY_IPS is unset (direct exposure) the header is
@@ -23,6 +27,10 @@ async function bootstrap() {
 
   const corsConfigService = app.get(CorsConfigService);
   app.enableCors(corsConfigService.getCorsOptions());
+
+  // Response compression + size-limited body parsing. Registered after CORS so
+  // 413 responses still carry CORS headers.
+  configureHttpTransport(app);
 
   // Configure global validation pipe
   app.useGlobalPipes(

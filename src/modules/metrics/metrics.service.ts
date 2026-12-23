@@ -108,7 +108,11 @@ export class MetricsService {
     this.webhookDeliveryFailure.inc({ event_type: eventType, status_code: statusCode });
   }
 
-  getMetrics(): string {
+  getMetrics(): Promise<string> {
     return register.metrics();
+  }
+
+  getContentType(): string {
+    return register.contentType;
   }
 }
